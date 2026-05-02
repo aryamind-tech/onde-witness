@@ -22,9 +22,12 @@
 
     <licenses>
         <license>
-            <name>Apache License, Version 2.0</name>
-            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <name>Business Source License 1.1</name>
+            <url>https://mariadb.com/bsl11/</url>
             <distribution>repo</distribution>
+            <comments>See LICENSE.txt for parameters (file to be added in
+                a follow-up commit per SPEC_DECISIONS.md D23). Converts to
+                Apache License 2.0 on the Change Date.</comments>
         </license>
     </licenses>
 

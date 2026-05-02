@@ -6,12 +6,18 @@ and produces `.owp` proofs that any party can verify with
 
 ## Status
 
-Roadmap (post-v1). Apache 2.0 licensed.
+Post-v1 roadmap (commercial). Reserved repository name for the Witness
+service. Implementation deferred until customer validation of the
+External Mode market.
 
-This module is roadmap (post-v1) pending customer validation. The v1
-launch focuses on Onde Store (full producer-owned event store) and Onde
-Verify (standalone verification library). Onde Witness will ship when
-customer demand validates the External Mode use case.
+If/when implementation begins, it will be pulled forward to v1 launch
+(currently planned for week 6 per the strategic review).
+
+## License
+
+Business Source License 1.1. Converts to Apache License 2.0 on the
+Change Date. See LICENSE.txt for parameters (to be added in a follow-up
+commit per SPEC_DECISIONS.md D23).
 
 ## What it does
 
@@ -64,6 +70,10 @@ cd ~/projects/onde-witness && mvn clean verify
 
 Requires JDK 21 and Maven 3.9+.
 
-## License
+## Standalone operation
 
-Apache 2.0 — see [LICENSE](LICENSE).
+Onde Witness builds and runs without Onde Store. The Witness service
+consumes from external sources (Kafka, CDC, webhooks, files) and
+produces `.owp` files; it does NOT require an Onde Store deployment to
+function. This is the entire point of External Mode per spec
+§"Event Ingestion Model".
