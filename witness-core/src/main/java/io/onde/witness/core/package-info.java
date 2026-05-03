@@ -1,0 +1,25 @@
+/*
+ * Copyright (c) 2026 The Onde Authors.
+ * Licensed under the Business Source License 1.1.
+ */
+
+/**
+ * Adapter-agnostic Witness core.
+ *
+ * <p>Defines two SPIs that bracket the proof pipeline:
+ *
+ * <ul>
+ *   <li>{@link io.onde.witness.core.EventSource} — INPUT side. Each Witness Docker image bundles
+ *       exactly one implementation, selected at build time via Maven profile. Implementations live
+ *       in the sibling {@code onde-adapters} repository.
+ *   <li>{@link io.onde.witness.core.ProofWriter} — OUTPUT side. Multiple implementations coexist in
+ *       the classpath; the active one is selected at runtime via the {@code output.type} field of
+ *       {@link io.onde.witness.core.WitnessConfig}. Implementations live in {@code
+ *       io.onde.witness.core.sink} (filesystem, no external deps) and in sibling modules ({@code
+ *       witness-sink-s3}, etc.).
+ * </ul>
+ *
+ * <p>See {@code SPEC_DECISIONS.md} D25 (per-adapter Docker images) and D31 (build-time fixed inputs
+ * vs runtime-configurable outputs).
+ */
+package io.onde.witness.core;

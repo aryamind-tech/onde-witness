@@ -1,4 +1,4 @@
-name: ci
+name: CI
 
 on:
   push:
@@ -8,23 +8,39 @@ on:
 
 jobs:
   build:
-    name: build & test (JDK 21)
+    strategy:
+      matrix:
+        # Per Option B distribution we build one Docker image per input
+        # adapter flavor. MVP only ships kafka; postgres-cdc is wired
+        # for future activation. Output destinations are runtime config
+        # (filesystem / S3 / etc.), not separate matrix dimensions.
+        flavor: [kafka]
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout onde-witness
         uses: actions/checkout@v4
         with:
           path: onde-witness
 
-      # onde-witness depends on io.onde:onde-verify, which is not yet
-      # published to a public Maven repository. Check it out alongside
-      # and `mvn install` it locally so the witness build can resolve it.
+      # onde-witness depends on io.onde:onde-protocol, io.onde:onde-verify,
+      # and an io.onde.adapters:adapters-* artifact selected by the active
+      # Maven profile. None of these are published to a public Maven
+      # repository yet; CI clones them as siblings and `mvn install`s.
+      - name: Checkout onde-protocol
+        uses: actions/checkout@v4
+        with:
+          repository: aryamind-tech/onde-protocol
+          path: onde-protocol
       - name: Checkout onde-verify
         uses: actions/checkout@v4
         with:
           repository: aryamind-tech/onde-verify
           path: onde-verify
+      - name: Checkout onde-adapters
+        uses: actions/checkout@v4
+        with:
+          repository: aryamind-tech/onde-adapters
+          path: onde-adapters
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -33,10 +49,38 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Install onde-verify locally
-        working-directory: onde-verify
-        run: mvn -B -ntp -DskipTests clean install
+      - name: Install foundational deps locally
+        run: |
+          for repo in onde-protocol onde-verify onde-adapters; do
+            (cd $repo && mvn -B -ntp -DskipTests install)
+          done
 
-      - name: Build & test onde-witness
+      - name: Build & test onde-witness with profile
         working-directory: onde-witness
-        run: mvn -B -ntp spotless:check checkstyle:check clean verify
+        run: mvn -B -ntp -P ${{ matrix.flavor }} clean verify
+
+      - name: Build Docker image
+        working-directory: onde-witness
+        run: |
+          docker build \
+            --build-arg ADAPTER_FLAVOR=${{ matrix.flavor }} \
+            -t aryamind/onde-witness:test-${{ matrix.flavor }} \
+            -f docker/Dockerfile \
+            .
+
+      - name: Smoke-test the image
+        run: |
+          # At scaffold stage (prompt 06.00 v3) the kafka adapter does
+          # not yet register an EventSourceFactory via SPI — that lands
+          # in week-6 sub-prompt 06.01. The placeholder main is therefore
+          # expected to fail-fast with exit code 2, having loaded the
+          # witness-core SPI types and run the ServiceLoader sweep. That
+          # alone is the smoke test: jar manifest is right, lib/
+          # classpath assembly is right, ServiceLoader runs, fail-fast
+          # logic activates. When 06.01 lands, swap the grep below for
+          # the success-path greps commented out underneath.
+          docker run --rm aryamind/onde-witness:test-${{ matrix.flavor }} 2>&1 \
+            | tee /tmp/smoke.log || true
+          grep -q "expected exactly one EventSourceFactory" /tmp/smoke.log
+          # grep -q "input adapter = ${{ matrix.flavor }}" /tmp/smoke.log
+          # grep -q "output sinks available" /tmp/smoke.log

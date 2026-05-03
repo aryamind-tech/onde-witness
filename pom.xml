@@ -6,17 +6,21 @@
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>io.onde</groupId>
-    <artifactId>onde-witness</artifactId>
+    <artifactId>onde-witness-parent</artifactId>
     <version>0.1.0-SNAPSHOT</version>
-    <packaging>jar</packaging>
+    <packaging>pom</packaging>
 
     <name>Onde Witness</name>
     <description>
         Proof generation service for Onde. Consumes events from external
-        sources (Kafka, CDC, webhooks, files) and produces .owp proofs.
-        Depends on onde-verify for the canonical schema and shared
-        cryptographic primitives. The dependency direction is one-way:
-        witness depends on verify, never the other way around.
+        sources via the EventSource SPI (Kafka, CDC, etc.) and produces
+        verifiable .owp proofs that are written via the ProofWriter SPI
+        to filesystem, S3, or another configured destination.
+
+        Distribution model: per-adapter Docker images
+        (`aryamind/onde-witness:0.1.0-{kafka|postgres-cdc|...}`). Input
+        adapter is build-time-fixed via Maven profile; output destination
+        is runtime-configurable. See SPEC_DECISIONS.md D25 + D31.
     </description>
     <url>https://github.com/aryamind-tech/onde-witness</url>
 
@@ -31,6 +35,13 @@
         </license>
     </licenses>
 
+    <modules>
+        <module>witness-core</module>
+        <module>witness-sink-s3</module>
+        <module>witness-server</module>
+        <module>witness-cli</module>
+    </modules>
+
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -41,9 +52,20 @@
         <required.maven.version>3.9.0</required.maven.version>
         <required.java.version>21</required.java.version>
 
-        <onde-verify.version>0.1.0-SNAPSHOT</onde-verify.version>
+        <onde.protocol.version>0.1.0-SNAPSHOT</onde.protocol.version>
+        <onde.verify.version>0.1.0-SNAPSHOT</onde.verify.version>
+        <onde.adapters.version>0.1.0-SNAPSHOT</onde.adapters.version>
+
+        <!-- ${adapter.flavor} and ${adapter.artifactId} are set by the
+             active flavor profile (kafka by default, postgres-cdc when
+             explicitly activated). -->
+
+        <!-- Library versions. -->
+        <aws-sdk.version>2.30.6</aws-sdk.version>
+        <picocli.version>4.7.6</picocli.version>
         <junit.version>5.11.3</junit.version>
 
+        <!-- Plugin versions. -->
         <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
         <maven-surefire-plugin.version>3.5.2</maven-surefire-plugin.version>
         <maven-enforcer-plugin.version>3.5.0</maven-enforcer-plugin.version>
@@ -54,34 +76,133 @@
         <google-java-format.version>1.22.0</google-java-format.version>
     </properties>
 
-    <dependencies>
-        <!-- Canonical schema, hash + signature primitives, .owp parser
-             reused for round-tripping. Witness writes; verify reads. -->
-        <dependency>
-            <groupId>io.onde</groupId>
-            <artifactId>onde-verify</artifactId>
-            <version>${onde-verify.version}</version>
-        </dependency>
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.onde</groupId>
+                <artifactId>onde-protocol</artifactId>
+                <version>${onde.protocol.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.onde</groupId>
+                <artifactId>onde-verify</artifactId>
+                <version>${onde.verify.version}</version>
+            </dependency>
 
-        <!-- External-source connector libraries (Kafka, CDC, etc.) will
-             be declared here as the witness service grows. Server-side
-             dependencies are explicitly allowed in onde-witness — that
-             is precisely why the witness/verify split exists. -->
+            <!-- AWS SDK BOM keeps witness-sink-s3's individual artefacts on
+                 a coherent version line. -->
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws-sdk.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
 
-        <dependency>
-            <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <version>${junit.version}</version>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
+            <dependency>
+                <groupId>info.picocli</groupId>
+                <artifactId>picocli</artifactId>
+                <version>${picocli.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.junit.jupiter</groupId>
+                <artifactId>junit-jupiter</artifactId>
+                <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-enforcer-plugin</artifactId>
+                    <version>${maven-enforcer-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>${maven-compiler-plugin.version}</version>
+                    <configuration>
+                        <release>${maven.compiler.release}</release>
+                        <encoding>${project.build.sourceEncoding}</encoding>
+                        <parameters>true</parameters>
+                        <showWarnings>true</showWarnings>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>${maven-surefire-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>${maven-jar-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>com.diffplug.spotless</groupId>
+                    <artifactId>spotless-maven-plugin</artifactId>
+                    <version>${spotless-maven-plugin.version}</version>
+                    <configuration>
+                        <java>
+                            <includes>
+                                <include>src/main/java/**/*.java</include>
+                                <include>src/test/java/**/*.java</include>
+                            </includes>
+                            <googleJavaFormat>
+                                <version>${google-java-format.version}</version>
+                                <style>AOSP</style>
+                            </googleJavaFormat>
+                        </java>
+                    </configuration>
+                    <executions>
+                        <execution>
+                            <id>spotless-check</id>
+                            <phase>verify</phase>
+                            <goals>
+                                <goal>check</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-checkstyle-plugin</artifactId>
+                    <version>${maven-checkstyle-plugin.version}</version>
+                    <dependencies>
+                        <dependency>
+                            <groupId>com.puppycrawl.tools</groupId>
+                            <artifactId>checkstyle</artifactId>
+                            <version>${checkstyle.version}</version>
+                        </dependency>
+                    </dependencies>
+                    <configuration>
+                        <configLocation>${maven.multiModuleProjectDirectory}/onde-checkstyle.xml</configLocation>
+                        <consoleOutput>true</consoleOutput>
+                        <failOnViolation>true</failOnViolation>
+                        <includeTestSourceDirectory>true</includeTestSourceDirectory>
+                    </configuration>
+                    <executions>
+                        <execution>
+                            <id>checkstyle-check</id>
+                            <phase>verify</phase>
+                            <goals>
+                                <goal>check</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-enforcer-plugin</artifactId>
-                <version>${maven-enforcer-plugin.version}</version>
                 <executions>
                     <execution>
                         <id>enforce-build-environment</id>
@@ -101,91 +222,42 @@
                     </execution>
                 </executions>
             </plugin>
-
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-compiler-plugin</artifactId>
-                <version>${maven-compiler-plugin.version}</version>
-                <configuration>
-                    <release>${maven.compiler.release}</release>
-                    <encoding>${project.build.sourceEncoding}</encoding>
-                    <parameters>true</parameters>
-                    <showWarnings>true</showWarnings>
-                </configuration>
-            </plugin>
-
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <version>${maven-surefire-plugin.version}</version>
-            </plugin>
-
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <version>${maven-jar-plugin.version}</version>
-            </plugin>
-
-            <plugin>
-                <groupId>com.diffplug.spotless</groupId>
-                <artifactId>spotless-maven-plugin</artifactId>
-                <version>${spotless-maven-plugin.version}</version>
-                <configuration>
-                    <java>
-                        <includes>
-                            <include>src/main/java/**/*.java</include>
-                            <include>src/test/java/**/*.java</include>
-                        </includes>
-                        <googleJavaFormat>
-                            <version>${google-java-format.version}</version>
-                            <style>AOSP</style>
-                        </googleJavaFormat>
-                    </java>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>spotless-check</id>
-                        <phase>verify</phase>
-                        <goals>
-                            <goal>check</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
-
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-checkstyle-plugin</artifactId>
-                <version>${maven-checkstyle-plugin.version}</version>
-                <dependencies>
-                    <dependency>
-                        <groupId>com.puppycrawl.tools</groupId>
-                        <artifactId>checkstyle</artifactId>
-                        <version>${checkstyle.version}</version>
-                    </dependency>
-                </dependencies>
-                <configuration>
-                    <configLocation>${project.basedir}/onde-checkstyle.xml</configLocation>
-                    <consoleOutput>true</consoleOutput>
-                    <failOnViolation>true</failOnViolation>
-                    <includeTestSourceDirectory>true</includeTestSourceDirectory>
-                    <sourceDirectories>
-                        <sourceDirectory>${project.build.sourceDirectory}</sourceDirectory>
-                    </sourceDirectories>
-                    <testSourceDirectories>
-                        <testSourceDirectory>${project.build.testSourceDirectory}</testSourceDirectory>
-                    </testSourceDirectories>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>checkstyle-check</id>
-                        <phase>verify</phase>
-                        <goals>
-                            <goal>check</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+          Adapter flavor profiles. The active profile determines which
+          INPUT adapter (event source) is bundled into the Witness Docker
+          image. OUTPUT destinations are NOT controlled by these profiles —
+          output sinks are bundled into every flavor and selected at
+          runtime via configuration. See SPEC_DECISIONS.md D31.
+        -->
+
+        <!-- MVP: kafka flavor only. -->
+        <profile>
+            <id>kafka</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <properties>
+                <adapter.flavor>kafka</adapter.flavor>
+                <!-- artifactId is `adapters-kafka-bridge` per the actual
+                     onde-adapters layout; see SPEC_DECISIONS.md D31c for
+                     the rename plan. -->
+                <adapter.artifactId>adapters-kafka-bridge</adapter.artifactId>
+            </properties>
+        </profile>
+
+        <!-- Post-MVP input source profiles, defined now for forward
+             compatibility. Built only when those adapters become real
+             work. -->
+        <profile>
+            <id>postgres-cdc</id>
+            <properties>
+                <adapter.flavor>postgres-cdc</adapter.flavor>
+                <adapter.artifactId>adapters-postgres-cdc</adapter.artifactId>
+            </properties>
+        </profile>
+    </profiles>
 </project>

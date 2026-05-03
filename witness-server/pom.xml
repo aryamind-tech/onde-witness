@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.onde</groupId>
+        <artifactId>onde-witness-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>witness-server</artifactId>
+    <packaging>jar</packaging>
+
+    <name>Onde Witness :: Server</name>
+    <description>
+        Deployable Witness service. Bundles the adapter-agnostic core, all
+        production-ready output sinks, and exactly one INPUT adapter
+        selected at build time via the active Maven profile (kafka by
+        default; postgres-cdc when explicitly activated). The resulting
+        Docker image is parameterised by the build profile, not by runtime
+        flags. Output destination remains a runtime configuration choice.
+    </description>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.onde</groupId>
+            <artifactId>witness-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Output sinks beyond the filesystem default. Bundled
+             unconditionally; runtime config selects which is active. The
+             AWS SDK arrives as a transitive of witness-sink-s3. -->
+        <dependency>
+            <groupId>io.onde</groupId>
+            <artifactId>witness-sink-s3</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <!-- Input adapter dependency: artifactId is set by the active
+             flavor profile in the parent pom. Exactly one input adapter
+             per Docker image (Option B distribution). -->
+        <dependency>
+            <groupId>io.onde.adapters</groupId>
+            <artifactId>${adapter.artifactId}</artifactId>
+            <version>${onde.adapters.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>witness-server-${adapter.flavor}-${project.version}</finalName>
+        <plugins>
+            <!-- Add Main-Class + Class-Path entries to the manifest so the
+                 Docker entrypoint's `java -jar witness-server.jar` finds
+                 every transitive dep at runtime. The classpath dance is
+                 just enough to make the placeholder main runnable in the
+                 Docker image; week-6 sub-prompt 06.03 swaps it for a
+                 shaded uber-jar. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>io.onde.witness.server.WitnessServerApplication</mainClass>
+                            <addClasspath>true</addClasspath>
+                            <classpathPrefix>lib/</classpathPrefix>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.7.1</version>
+                <executions>
+                    <execution>
+                        <id>copy-dependencies</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/lib</outputDirectory>
+                            <overWriteReleases>false</overWriteReleases>
+                            <overWriteSnapshots>true</overWriteSnapshots>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

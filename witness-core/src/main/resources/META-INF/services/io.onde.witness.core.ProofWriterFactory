@@ -1,0 +1,9 @@
+# ProofWriterFactory implementations available in witness-core.
+# witness-server uses ServiceLoader to discover ALL factories at runtime;
+# the YAML `output.type` field selects which factory is instantiated.
+#
+# Adding a sibling module (witness-sink-s3, witness-sink-gcs, ...) ships
+# its own services file under that module's resources/META-INF/services/;
+# the shaded uber-jar merges them via maven-shade-plugin's
+# ServicesResourceTransformer.
+io.onde.witness.core.sink.FilesystemProofWriterFactory

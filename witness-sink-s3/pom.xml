@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+                             https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.onde</groupId>
+        <artifactId>onde-witness-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>witness-sink-s3</artifactId>
+    <packaging>jar</packaging>
+
+    <name>Onde Witness :: Sink :: S3</name>
+    <description>
+        S3 / S3-compatible output destination for Onde Witness. Brings the
+        AWS SDK v2 as a runtime dependency. Bundled into every Witness
+        Docker flavor; selected at runtime when the YAML config carries
+        {@code output.type: s3}.
+
+        Works against MinIO, Backblaze B2, DigitalOcean Spaces, etc. via
+        the {@code endpoint_override} configuration field.
+    </description>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.onde</groupId>
+            <artifactId>witness-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

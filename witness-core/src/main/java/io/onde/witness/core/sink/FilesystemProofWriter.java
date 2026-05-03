@@ -1,0 +1,64 @@
+/*
+ * Copyright (c) 2026 The Onde Authors.
+ * Licensed under the Business Source License 1.1.
+ */
+package io.onde.witness.core.sink;
+
+import io.onde.witness.core.ProofWriter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Default {@link ProofWriter}: writes {@code .owp} files to a local filesystem directory. Zero
+ * external dependencies (only {@link java.nio.file}), so it lives inside {@code witness-core}
+ * rather than in a sibling sink module.
+ *
+ * <p>Atomicity: each write goes to a temp file in the same directory, then is {@link Files#move
+ * atomic-move}d into place via {@link StandardCopyOption#ATOMIC_MOVE}. On filesystems that support
+ * it (POSIX, ZFS, ext4, etc.) this gives the all-or-nothing guarantee {@link ProofWriter#write}
+ * requires. On filesystems that don't, the move falls back to a non-atomic copy and the
+ * implementation logs a startup warning — that fallback is documented in week-6 sub-prompt 06.02b
+ * when this code is hardened.
+ *
+ * <p>For MVP this is a thin scaffold; the rotation policy, retention sweeps, and fsync-after-rename
+ * hardening land alongside the real {@link ProofWriter} contract in 06.02b.
+ */
+public final class FilesystemProofWriter implements ProofWriter {
+
+    private final Path outputDir;
+
+    public FilesystemProofWriter(Path outputDir) throws IOException {
+        this.outputDir = Objects.requireNonNull(outputDir, "outputDir");
+        Files.createDirectories(outputDir);
+    }
+
+    @Override
+    public void write(String key, byte[] owpBytes) throws IOException {
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(owpBytes, "owpBytes");
+        Path target = outputDir.resolve(key);
+        Path tmp = outputDir.resolve(key + ".tmp." + UUID.randomUUID());
+        Files.write(tmp, owpBytes);
+        try {
+            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            // Fallback: not all filesystems support atomic move. Best-effort
+            // overwrite. 06.02b documents the durability caveat.
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    @Override
+    public void close() {
+        // No resources to release.
+    }
+
+    /** Visible for tests / inspection. */
+    public Path outputDir() {
+        return outputDir;
+    }
+}
