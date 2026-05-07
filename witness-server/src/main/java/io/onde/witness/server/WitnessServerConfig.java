@@ -1,0 +1,127 @@
+/*
+ * Copyright (c) 2026 The Onde Authors.
+ * Licensed under the Business Source License 1.1.
+ */
+package io.onde.witness.server;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.onde.witness.core.RotationPolicy;
+import java.time.Duration;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Root configuration for a Witness deployment. Loaded from YAML by {@link WitnessConfigLoader}.
+ *
+ * <p>Example:
+ *
+ * <pre>
+ * identity:
+ *   instance_id: prod-witness-01
+ *   signing_key_path: /etc/onde/witness.key
+ *
+ * log: payments
+ *
+ * input:
+ *   type: kafka
+ *   bootstrap_servers: ["broker1:9092"]
+ *   topics: ["payments"]
+ *   consumer_group: onde-witness-payments
+ *   starting_offset: earliest
+ *
+ * output:
+ *   type: filesystem
+ *   path: /var/lib/onde-witness/output
+ *
+ * rotation:
+ *   interval: PT1H            # ISO-8601 duration; null/absent disables
+ *   max_event_count: 10000    # 0 disables
+ *   max_size_mb: 100          # 0 disables
+ * </pre>
+ */
+public record WitnessServerConfig(
+        @JsonProperty("identity") IdentityConfig identity,
+        @JsonProperty("log") String log,
+        @JsonProperty("input") Map<String, Object> input,
+        @JsonProperty("output") Map<String, Object> output,
+        @JsonProperty("rotation") RotationConfig rotation) {
+
+    public WitnessServerConfig {
+        Objects.requireNonNull(identity, "identity");
+        Objects.requireNonNull(log, "log");
+        Objects.requireNonNull(input, "input");
+        Objects.requireNonNull(output, "output");
+        Objects.requireNonNull(rotation, "rotation");
+        if (log.isBlank()) {
+            throw new ConfigException("config.log must not be blank");
+        }
+        if (!(input.get("type") instanceof String) || ((String) input.get("type")).isBlank()) {
+            throw new ConfigException("config.input.type must be set");
+        }
+        if (!(output.get("type") instanceof String) || ((String) output.get("type")).isBlank()) {
+            throw new ConfigException("config.output.type must be set");
+        }
+    }
+
+    /** Convenience accessor for the {@code input.type} discriminator. */
+    public String inputType() {
+        return (String) input.get("type");
+    }
+
+    /** Convenience accessor for the {@code output.type} discriminator. */
+    public String outputType() {
+        return (String) output.get("type");
+    }
+
+    /**
+     * Translate the YAML-side {@link RotationConfig} into a witness-core {@link RotationPolicy}.
+     */
+    public RotationPolicy toRotationPolicy() {
+        return new RotationPolicy(
+                rotation.interval(),
+                rotation.maxEventCount(),
+                rotation.maxSizeMb() * 1024L * 1024L);
+    }
+
+    /** Witness identity stanza. */
+    public record IdentityConfig(
+            @JsonProperty("instance_id") String instanceId,
+            @JsonProperty("signing_key_path") String signingKeyPath,
+            @JsonProperty("signing_key_passphrase_env") String signingKeyPassphraseEnv) {
+
+        public IdentityConfig {
+            Objects.requireNonNull(instanceId, "instance_id");
+            Objects.requireNonNull(signingKeyPath, "signing_key_path");
+            if (instanceId.isBlank()) {
+                throw new ConfigException("identity.instance_id must not be blank");
+            }
+            if (signingKeyPath.isBlank()) {
+                throw new ConfigException("identity.signing_key_path must not be blank");
+            }
+        }
+    }
+
+    /**
+     * Rotation stanza. Field semantics match {@link RotationPolicy}; the YAML side uses {@code
+     * max_size_mb} for human readability while the witness-core record stores bytes.
+     */
+    public record RotationConfig(
+            @JsonProperty("interval") Duration interval,
+            @JsonProperty("max_event_count") long maxEventCount,
+            @JsonProperty("max_size_mb") long maxSizeMb) {
+
+        public RotationConfig {
+            if (maxEventCount < 0) {
+                throw new ConfigException("rotation.max_event_count must be >= 0");
+            }
+            if (maxSizeMb < 0) {
+                throw new ConfigException("rotation.max_size_mb must be >= 0");
+            }
+            if (interval == null && maxEventCount == 0 && maxSizeMb == 0) {
+                throw new ConfigException(
+                        "rotation must have at least one bound (interval, max_event_count, or"
+                                + " max_size_mb)");
+            }
+        }
+    }
+}

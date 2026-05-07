@@ -65,6 +65,11 @@
         <picocli.version>4.7.6</picocli.version>
         <junit.version>5.11.3</junit.version>
 
+        <!-- Integration tests are tagged @Tag("integration") and skipped by
+             default. Override via -Dtests.excludedGroups= (empty) on a
+             host with Docker to run them. -->
+        <tests.excludedGroups>integration</tests.excludedGroups>
+
         <!-- Plugin versions. -->
         <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
         <maven-surefire-plugin.version>3.5.2</maven-surefire-plugin.version>
@@ -79,12 +84,12 @@
     <dependencyManagement>
         <dependencies>
             <dependency>
-                <groupId>io.onde</groupId>
+                <groupId>ma.aryamind.onde</groupId>
                 <artifactId>onde-protocol</artifactId>
                 <version>${onde.protocol.version}</version>
             </dependency>
             <dependency>
-                <groupId>io.onde</groupId>
+                <groupId>ma.aryamind.onde</groupId>
                 <artifactId>onde-verify</artifactId>
                 <version>${onde.verify.version}</version>
             </dependency>
@@ -137,6 +142,15 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${maven-surefire-plugin.version}</version>
+                    <configuration>
+                        <!--
+                          Tests tagged @Tag("integration") need Docker
+                          (Testcontainers Kafka, LocalStack, etc.) and are
+                          skipped by default. CI / dev hosts with Docker
+                          opt back in via -DexcludedGroups= (empty).
+                        -->
+                        <excludedGroups>${tests.excludedGroups}</excludedGroups>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>

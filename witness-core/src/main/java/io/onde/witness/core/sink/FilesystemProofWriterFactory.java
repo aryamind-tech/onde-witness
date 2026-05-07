@@ -11,16 +11,13 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * SPI factory for the default filesystem output. Registered via {@code
  * META-INF/services/io.onde.witness.core.ProofWriterFactory}; selected at runtime when the YAML
  * config carries {@code output.type: filesystem}.
- *
- * <p>Real config-shape parsing lands in week-6 sub-prompt 06.02b. For MVP the factory expects the
- * config object to expose a {@code path()} accessor via the placeholder {@link
- * FilesystemOutputConfig} interface — adapters that do not implement that interface receive a hard
- * error pointing at the YAML field that needs to be set.
  */
 public final class FilesystemProofWriterFactory implements ProofWriterFactory {
 
@@ -29,6 +26,17 @@ public final class FilesystemProofWriterFactory implements ProofWriterFactory {
     @Override
     public String typeId() {
         return TYPE;
+    }
+
+    @Override
+    public OutputConfig parseConfig(Map<String, Object> raw) {
+        Objects.requireNonNull(raw, "raw");
+        Object path = raw.get("path");
+        if (!(path instanceof String pathString) || pathString.isBlank()) {
+            throw new IllegalArgumentException(
+                    "filesystem output requires a non-empty 'path' field; got " + path);
+        }
+        return new FilesystemOutputConfig(pathString);
     }
 
     @Override
@@ -47,12 +55,11 @@ public final class FilesystemProofWriterFactory implements ProofWriterFactory {
         }
     }
 
-    /**
-     * Minimal accessor the factory needs from the config. Real shape (rotation policy, max size,
-     * etc.) lands in 06.02b.
-     */
-    public interface FilesystemOutputConfig extends OutputConfig {
-
-        String path();
+    /** Strongly-typed view of the {@code output:} block when {@code type: filesystem}. */
+    public record FilesystemOutputConfig(String path) implements OutputConfig {
+        @Override
+        public String type() {
+            return TYPE;
+        }
     }
 }

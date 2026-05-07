@@ -41,13 +41,21 @@ public final class FilesystemProofWriter implements ProofWriter {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(owpBytes, "owpBytes");
         Path target = outputDir.resolve(key);
-        Path tmp = outputDir.resolve(key + ".tmp." + UUID.randomUUID());
+        Path parent = target.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        // Temp file lives in the same directory as the target so the move is a
+        // rename within one filesystem (atomicity precondition on POSIX).
+        Path tmp =
+                (parent == null ? outputDir : parent)
+                        .resolve(target.getFileName() + ".tmp." + UUID.randomUUID());
         Files.write(tmp, owpBytes);
         try {
             Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             // Fallback: not all filesystems support atomic move. Best-effort
-            // overwrite. 06.02b documents the durability caveat.
+            // overwrite. The atomicity caveat is documented in the SPI javadoc.
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }

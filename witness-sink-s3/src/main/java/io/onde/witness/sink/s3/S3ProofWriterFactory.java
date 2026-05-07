@@ -8,6 +8,10 @@ import io.onde.witness.core.OutputConfig;
 import io.onde.witness.core.ProofWriter;
 import io.onde.witness.core.ProofWriterFactory;
 import java.net.URI;
+import java.util.Map;
+import java.util.Objects;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
@@ -17,10 +21,9 @@ import software.amazon.awssdk.services.s3.S3ClientBuilder;
  * META-INF/services/io.onde.witness.core.ProofWriterFactory}; selected at runtime when the YAML
  * config carries {@code output.type: s3}.
  *
- * <p>Real config-shape parsing lands in week-6 sub-prompt 06.02b. For MVP the factory expects the
- * config object to expose accessors via the placeholder {@link S3OutputConfig} interface — adapters
- * that do not implement that interface receive a hard error pointing at the YAML field that needs
- * to be set.
+ * <p>Configuration accepts an optional {@code endpoint_override} field for S3-compatible services
+ * (MinIO, Backblaze B2, DigitalOcean Spaces, etc.) and optional explicit credentials. When
+ * credentials are absent, the AWS SDK default credential chain is used (env vars, IAM role, etc.).
  */
 public final class S3ProofWriterFactory implements ProofWriterFactory {
 
@@ -29,6 +32,18 @@ public final class S3ProofWriterFactory implements ProofWriterFactory {
     @Override
     public String typeId() {
         return TYPE;
+    }
+
+    @Override
+    public OutputConfig parseConfig(Map<String, Object> raw) {
+        Objects.requireNonNull(raw, "raw");
+        String bucket = requireString(raw, "bucket");
+        String region = requireString(raw, "region");
+        String prefix = (String) raw.getOrDefault("prefix", "");
+        String endpointOverride = (String) raw.get("endpoint_override");
+        String accessKey = (String) raw.get("access_key");
+        String secretKey = (String) raw.get("secret_key");
+        return new S3OutputConfig(bucket, prefix, region, endpointOverride, accessKey, secretKey);
     }
 
     @Override
@@ -42,25 +57,36 @@ public final class S3ProofWriterFactory implements ProofWriterFactory {
         if (s3.endpointOverride() != null && !s3.endpointOverride().isEmpty()) {
             builder = builder.endpointOverride(URI.create(s3.endpointOverride()));
         }
+        if (s3.accessKey() != null && s3.secretKey() != null) {
+            builder =
+                    builder.credentialsProvider(
+                            StaticCredentialsProvider.create(
+                                    AwsBasicCredentials.create(s3.accessKey(), s3.secretKey())));
+        }
         return new S3ProofWriter(builder.build(), s3.bucket(), s3.prefix());
     }
 
-    /**
-     * Minimal accessors the factory needs from the config. Real shape (rotation policy, multipart
-     * threshold, credentials provider, etc.) lands in 06.02b.
-     */
-    public interface S3OutputConfig extends OutputConfig {
+    private static String requireString(Map<String, Object> raw, String key) {
+        Object v = raw.get(key);
+        if (!(v instanceof String s) || s.isBlank()) {
+            throw new IllegalArgumentException(
+                    "s3 output requires a non-empty '" + key + "' field; got " + v);
+        }
+        return s;
+    }
 
-        String bucket();
-
-        String prefix();
-
-        String region();
-
-        /**
-         * Optional endpoint URL — when set, points the S3 client at a non-AWS S3-compatible service
-         * (MinIO, Backblaze B2, DigitalOcean Spaces). Empty or {@code null} for native AWS S3.
-         */
-        String endpointOverride();
+    /** Strongly-typed view of the {@code output:} block when {@code type: s3}. */
+    public record S3OutputConfig(
+            String bucket,
+            String prefix,
+            String region,
+            String endpointOverride,
+            String accessKey,
+            String secretKey)
+            implements OutputConfig {
+        @Override
+        public String type() {
+            return TYPE;
+        }
     }
 }

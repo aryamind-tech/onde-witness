@@ -4,61 +4,162 @@
  */
 package io.onde.witness.server;
 
+import io.onde.witness.core.EventSource;
 import io.onde.witness.core.EventSourceFactory;
+import io.onde.witness.core.OffsetCommittable;
+import io.onde.witness.core.OutputConfig;
+import io.onde.witness.core.ProofPipeline;
+import io.onde.witness.core.ProofWriter;
 import io.onde.witness.core.ProofWriterFactory;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.ServiceLoader;
-import java.util.stream.Collectors;
+import io.onde.witness.core.SourceConfig;
+import io.onde.witness.core.WitnessIdentity;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Witness server entry point.
  *
- * <p>Discovers exactly one {@link EventSourceFactory} in the classpath via {@link ServiceLoader}
- * (each Docker image is built for a single adapter flavor) and ALL {@link ProofWriterFactory}
- * implementations (the configured {@code output.type} field selects which one runs). The
- * placeholder {@link #main(String[])} below performs the discovery and prints the inventory so the
- * Docker image is non-trivially exercised in CI; the real pipeline loop lands in week-6 sub-prompt
- * 06.03.
+ * <p>Sequence on startup:
+ *
+ * <ol>
+ *   <li>Load YAML config from the path passed as the single argument.
+ *   <li>Resolve exactly one {@link EventSourceFactory} via {@link SpiResolver}. Fail fast if zero
+ *       or multiple are found.
+ *   <li>Resolve the {@link ProofWriterFactory} matching {@code config.output.type}.
+ *   <li>Load the {@link WitnessIdentity} from the configured PEM file.
+ *   <li>Parse the input + output sub-blocks via the resolved factories.
+ *   <li>Construct {@link ProofPipeline} and start the rotation timer (when the config requested
+ *       time-based rotation).
+ *   <li>Register a JVM shutdown hook that closes the source, flushes the pipeline, and closes the
+ *       writer.
+ *   <li>Block on {@link EventSource#start} for the lifetime of the process.
+ * </ol>
+ *
+ * <p>Exit codes: {@code 0} on graceful shutdown; {@code 2} on usage / config error.
  */
 public final class WitnessServerApplication {
+
+    private static final Logger LOG = LoggerFactory.getLogger(WitnessServerApplication.class);
 
     private WitnessServerApplication() {}
 
     public static void main(String[] args) {
-        List<EventSourceFactory> sources = new ArrayList<>();
-        ServiceLoader.load(EventSourceFactory.class).forEach(sources::add);
-        if (sources.size() != 1) {
-            System.err.println(
-                    "FATAL: expected exactly one EventSourceFactory in the classpath, found "
-                            + sources.size()
-                            + (sources.isEmpty()
-                                    ? " — this image is missing its input adapter (Maven profile?)"
-                                    : ": "
-                                            + sources.stream()
-                                                    .map(EventSourceFactory::flavorId)
-                                                    .collect(Collectors.joining(", "))));
+        if (args.length != 1) {
+            System.err.println("Usage: WitnessServerApplication <config-yaml-path>");
             System.exit(2);
         }
-
-        List<ProofWriterFactory> sinks = new ArrayList<>();
-        ServiceLoader.load(ProofWriterFactory.class).forEach(sinks::add);
-        if (sinks.isEmpty()) {
-            System.err.println(
-                    "FATAL: no ProofWriterFactory in the classpath — this image cannot produce "
-                            + ".owp output (witness-core should provide filesystem at minimum).");
+        Path configPath = Paths.get(args[0]);
+        try {
+            run(configPath);
+        } catch (ConfigException e) {
+            System.err.println("FATAL: " + e.getMessage());
+            System.exit(2);
+        } catch (Exception e) {
+            LOG.error("Witness server crashed", e);
             System.exit(2);
         }
+    }
 
-        EventSourceFactory active = sources.get(0);
-        System.out.println("onde-witness scaffold: input adapter = " + active.flavorId());
-        System.out.println(
-                "onde-witness scaffold: output sinks available = "
-                        + sinks.stream()
-                                .map(ProofWriterFactory::typeId)
-                                .collect(Collectors.joining(", ")));
-        System.out.println(
-                "onde-witness scaffold: real pipeline lands in week-6 sub-prompt 06.03 — "
-                        + "exiting cleanly.");
+    /** Visible for tests — the integration smoke drives the wiring path here. */
+    static void run(Path configPath) throws IOException {
+        WitnessServerConfig config = new WitnessConfigLoader().load(configPath);
+        SpiResolver spi = new SpiResolver();
+
+        EventSourceFactory inputFactory = spi.resolveInputFactory();
+        if (!inputFactory.typeId().equals(config.inputType())) {
+            throw new ConfigException(
+                    "config.input.type='"
+                            + config.inputType()
+                            + "' does not match the bundled input adapter '"
+                            + inputFactory.typeId()
+                            + "'. Each Witness Docker image is built for one adapter flavor.");
+        }
+        ProofWriterFactory outputFactory = spi.resolveOutputFactory(config.outputType());
+
+        WitnessIdentity identity = IdentityLoader.load(config.identity());
+        SourceConfig sourceConfig = inputFactory.parseConfig(config.input());
+        OutputConfig outputConfig = outputFactory.parseConfig(config.output());
+
+        try (EventSource source = inputFactory.create(sourceConfig);
+                ProofWriter writer = outputFactory.create(outputConfig)) {
+            ProofPipeline pipeline =
+                    new ProofPipeline(
+                            identity,
+                            writer,
+                            config.toRotationPolicy(),
+                            config.log(),
+                            durableHlc -> commitOffset(source, durableHlc));
+
+            ScheduledExecutorService scheduler = startRotationScheduler(pipeline, config);
+            registerShutdownHook(source, pipeline, scheduler);
+
+            LOG.info(
+                    "Witness server starting: instance={}, input={}, output={}, log={}",
+                    identity.instanceId(),
+                    inputFactory.typeId(),
+                    outputFactory.typeId(),
+                    config.log());
+
+            // Blocks for the lifetime of the source.
+            source.start(pipeline::onEvent);
+        }
+    }
+
+    private static ScheduledExecutorService startRotationScheduler(
+            ProofPipeline pipeline, WitnessServerConfig config) {
+        ScheduledExecutorService scheduler =
+                Executors.newSingleThreadScheduledExecutor(
+                        r -> {
+                            Thread t = new Thread(r, "witness-rotation-timer");
+                            t.setDaemon(true);
+                            return t;
+                        });
+        if (config.rotation().interval() != null) {
+            long ms = config.rotation().interval().toMillis();
+            scheduler.scheduleAtFixedRate(pipeline::onRotationTimer, ms, ms, TimeUnit.MILLISECONDS);
+            LOG.info("rotation scheduler armed: interval={}ms", ms);
+        }
+        return scheduler;
+    }
+
+    private static void registerShutdownHook(
+            EventSource source, ProofPipeline pipeline, ScheduledExecutorService scheduler) {
+        Runtime.getRuntime()
+                .addShutdownHook(
+                        new Thread(
+                                () -> {
+                                    LOG.info("shutdown hook firing");
+                                    scheduler.shutdownNow();
+                                    try {
+                                        source.close();
+                                    } catch (RuntimeException e) {
+                                        LOG.warn("source.close raised", e);
+                                    }
+                                    try {
+                                        pipeline.close();
+                                    } catch (RuntimeException e) {
+                                        LOG.warn("pipeline.close raised", e);
+                                    }
+                                },
+                                "witness-shutdown"));
+    }
+
+    private static void commitOffset(EventSource source, long durableHlc) {
+        if (source instanceof OffsetCommittable c) {
+            try {
+                c.commitDurable(durableHlc);
+            } catch (RuntimeException e) {
+                LOG.error("OffsetCommittable.commitDurable raised", e);
+                throw e;
+            }
+        }
+        // Sources without offset semantics intentionally skip — file replay,
+        // webhook ingest, etc.
     }
 }
