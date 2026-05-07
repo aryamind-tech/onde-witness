@@ -19,3 +19,8 @@ target/
 Thumbs.db
 
 dependency-reduced-pom.xml
+
+# Sales demo: .owp output and one-time-download verify CLI jar.
+examples/sales-demo/output/*
+!examples/sales-demo/output/.gitkeep
+examples/sales-demo/onde-verify.jar

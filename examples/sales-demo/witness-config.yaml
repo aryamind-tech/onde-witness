@@ -1,0 +1,24 @@
+# Copyright (c) 2026 The Onde Authors.
+# Licensed under the Business Source License 1.1.
+identity:
+  instance_id: demo-witness
+  signing_key_path: /etc/onde-witness/witness.key
+
+log: payments
+
+input:
+  type: kafka
+  bootstrap_servers: ["kafka:9092"]
+  topics: ["payments"]
+  consumer_group: demo-witness
+  starting_offset: earliest
+
+output:
+  type: filesystem
+  path: /var/lib/onde-witness/output
+
+# 100 events / 25 per file → 4 distinct .owp files. Enough for the
+# customer to see the per-file chain link in action.
+rotation:
+  max_event_count: 25
+  max_size_mb: 0
