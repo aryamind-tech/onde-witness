@@ -4,27 +4,331 @@
  */
 package io.onde.witness.core;
 
+import com.google.protobuf.ByteString;
+import io.onde.verify.MerkleTree;
+import io.onde.verify.gen.OwpFileWriter;
+import io.onde.verify.spec.ChainProof;
+import io.onde.verify.spec.OndeWitnessProof;
+import io.onde.verify.spec.ProducerIdentity;
+import io.onde.verify.spec.ProofSubject;
+import io.onde.verify.spec.SchemaRegistry;
+import io.onde.verify.spec.VerificationResult;
+import io.onde.verify.spec.VerificationStatus;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.Signature;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
- * Drains an {@link EventSource}, builds {@code .owp} proofs over batches of events (using the
- * canonical hash + signature primitives from {@code onde-protocol} and the {@code .owp} writer from
- * {@code onde-verify}), and hands each completed proof to the configured {@link ProofWriter}.
+ * Cryptographic core of Onde Witness. Receives {@link RawEvent}s from an {@link EventSource},
+ * batches them into rotation windows, and on each rotation builds a complete {@link
+ * OndeWitnessProof} that it signs with the configured {@link WitnessIdentity} and writes via the
+ * configured {@link ProofWriter}.
  *
- * <p>Real implementation lands in week-6 sub-prompt 06.02. The pipeline is responsible for:
+ * <h2>Threading</h2>
  *
- * <ul>
- *   <li>Atomic file writes (delegated to {@link ProofWriter#write}).
- *   <li>File-to-file chaining (each {@code .owp} references the previous file's terminal hash).
- *   <li>Witness-side signing of each {@code .owp}.
- *   <li>Tracking source position (Kafka offset, CDC LSN, etc.) so it does not re-ingest on restart.
- *   <li>File rotation policy (hourly, daily, by event count, by size).
- * </ul>
+ * <p>{@link #onEvent} and {@link #onRotationTimer} are mutually exclusive: both synchronize on
+ * {@code this}, so the time-based scheduler thread cannot interleave with the polling thread. One
+ * pipeline instance per server process.
+ *
+ * <h2>Chain semantics (file-to-file)</h2>
+ *
+ * <p>Each rotated file declares {@code subject.from_hash} = previous file's Merkle root (or 32 zero
+ * bytes for the first file in a deployment) and {@code subject.to_hash} = the new file's Merkle
+ * root. Verifiers walk the chain by checking that file {@code N+1}'s {@code from_hash} equals file
+ * {@code N}'s {@code to_hash}. The signature over fields 1–8 binds both endpoints, so the chain is
+ * tamper-evident at file granularity.
+ *
+ * <p>Per SPEC_DECISIONS.md D26 the v1 schema's {@code merkle_paths[0]} is empty for the full-audit
+ * base case; the cryptographic anchor is the signature, not a leaf-to-anchor walk.
+ *
+ * <h2>Dual payload mode (PM.01, spec v2.4)</h2>
+ *
+ * <p>Witness is transparent to inline vs by-reference payloads. The pipeline computes leaf hashes
+ * over {@link RawEvent#payload()} bytes regardless of mode — by-reference payloads (canonical
+ * encoding of {@code ContentRef} prefixed with {@code "OCR1"}) hash identically to inline payloads.
+ * The chain integrity guarantee covers the URI/hash/size/type tuple just as it covers raw
+ * application bytes.
+ *
+ * <p>Witness does NOT perform full content verification: that would require fetching customer
+ * storage, which is out of scope for the witness wedge. Operators who want continuous content
+ * verification run {@code onde-verify verify-content} on a schedule against the same source stream
+ * Witness consumes (PM.01 §6).
  */
 public final class ProofPipeline implements AutoCloseable {
 
-    private ProofPipeline() {}
+    private static final Logger LOG = LoggerFactory.getLogger(ProofPipeline.class);
+    private static final String CHAIN_ALGORITHM = "SHA256";
+    private static final int OWP_VERSION_PACKED = 1 << 16; // v1.0.0
+    private static final int HASH_LENGTH = 32;
+
+    private final WitnessIdentity identity;
+    private final ProofWriter writer;
+    private final RotationPolicy rotation;
+    private final OffsetCommitCallback offsetCommitCallback;
+    private final EventChainBuilder chain;
+    private final String log;
+    private final AtomicLong hlcCounter = new AtomicLong(0);
+
+    private final List<byte[]> currentLeaves = new ArrayList<>();
+    private final List<String> currentBufferSourcePositions = new ArrayList<>();
+    private long currentBufferStartHlc = -1L;
+    private long currentBufferEndHlc = -1L;
+    private long currentBufferStartTimeMs = -1L;
+    private long currentBufferSizeBytes = 0L;
+
+    public ProofPipeline(
+            WitnessIdentity identity,
+            ProofWriter writer,
+            RotationPolicy rotation,
+            String log,
+            OffsetCommitCallback offsetCommitCallback) {
+        this.identity = Objects.requireNonNull(identity, "identity");
+        this.writer = Objects.requireNonNull(writer, "writer");
+        this.rotation = Objects.requireNonNull(rotation, "rotation");
+        this.log = Objects.requireNonNull(log, "log");
+        this.offsetCommitCallback =
+                offsetCommitCallback == null ? upToHlc -> {} : offsetCommitCallback;
+        this.chain = new EventChainBuilder(identity);
+    }
+
+    /** Invoked by the {@link EventSource} polling thread per raw event. */
+    public synchronized void onEvent(RawEvent rawEvent) {
+        Objects.requireNonNull(rawEvent, "rawEvent");
+        long hlc = hlcCounter.incrementAndGet();
+        byte[] leaf = EventChainBuilder.leafHashFor(rawEvent.payload());
+        currentLeaves.add(leaf);
+        currentBufferSourcePositions.add(rawEvent.sourcePosition());
+        currentBufferSizeBytes += rawEvent.payload().length;
+        currentBufferEndHlc = hlc;
+        if (currentBufferStartHlc < 0) {
+            currentBufferStartHlc = hlc;
+            currentBufferStartTimeMs = System.currentTimeMillis();
+        }
+        if (shouldRotate()) {
+            rotate();
+        }
+    }
+
+    /** Time-based rotation tick. Safe no-op when the buffer is empty. */
+    public synchronized void onRotationTimer() {
+        if (currentLeaves.isEmpty()) {
+            return;
+        }
+        if (rotation.hasInterval() && elapsedMs() >= rotation.interval().toMillis()) {
+            rotate();
+        }
+    }
+
+    /** Force a rotation now. */
+    public synchronized void forceRotate() {
+        if (!currentLeaves.isEmpty()) {
+            rotate();
+        }
+    }
 
     @Override
-    public void close() {
-        // Real implementation lands in week-6 sub-prompt 06.02.
+    public synchronized void close() {
+        forceRotate();
+        try {
+            writer.close();
+        } catch (IOException e) {
+            LOG.warn("ProofWriter close raised", e);
+        }
+    }
+
+    private boolean shouldRotate() {
+        if (rotation.hasCountBound() && currentLeaves.size() >= rotation.maxEventCount()) {
+            return true;
+        }
+        if (rotation.hasSizeBound() && currentBufferSizeBytes >= rotation.maxSizeBytes()) {
+            return true;
+        }
+        if (rotation.hasInterval() && elapsedMs() >= rotation.interval().toMillis()) {
+            return true;
+        }
+        return false;
+    }
+
+    private long elapsedMs() {
+        return currentBufferStartTimeMs < 0
+                ? 0L
+                : System.currentTimeMillis() - currentBufferStartTimeMs;
+    }
+
+    private void rotate() {
+        byte[] root = MerkleTree.computeRoot(currentLeaves);
+        byte[] fromHash = chain.lastTerminalHash();
+        long fromHlc = currentBufferStartHlc;
+        long toHlc = currentBufferEndHlc;
+        int eventCount = currentLeaves.size();
+
+        OndeWitnessProof signedProof =
+                buildAndSignProof(fromHash, root, fromHlc, toHlc, eventCount);
+        byte[] owpBytes;
+        try {
+            owpBytes = OwpFileWriter.encode(signedProof);
+        } catch (IOException e) {
+            throw new ProofPipelineException("OwpFileWriter.encode failed", e);
+        }
+        String key = buildOutputKey(fromHlc, toHlc);
+        try {
+            writer.write(key, owpBytes);
+        } catch (IOException e) {
+            throw new ProofPipelineException("Failed to write .owp at " + key, e);
+        }
+
+        chain.markRotation(root);
+        offsetCommitCallback.onDurableWrite(toHlc);
+        LOG.info(
+                "rotated .owp file: key={}, events={}, fromHlc={}, toHlc={}",
+                key,
+                eventCount,
+                fromHlc,
+                toHlc);
+
+        currentLeaves.clear();
+        currentBufferSourcePositions.clear();
+        currentBufferSizeBytes = 0L;
+        currentBufferStartHlc = -1L;
+        currentBufferEndHlc = -1L;
+        currentBufferStartTimeMs = -1L;
+    }
+
+    private OndeWitnessProof buildAndSignProof(
+            byte[] fromHash, byte[] toHash, long fromHlc, long toHlc, int eventCount) {
+        ProofSubject subject =
+                ProofSubject.newBuilder()
+                        .setLog(log)
+                        .setProducerId(identity.instanceId())
+                        .setEventCount(eventCount)
+                        .setFromHash(ByteString.copyFrom(fromHash))
+                        .setToHash(ByteString.copyFrom(toHash))
+                        .setFromHlc(fromHlc)
+                        .setToHlc(toHlc)
+                        .build();
+        ChainProof chainProof =
+                ChainProof.newBuilder()
+                        .addAnchors(ByteString.copyFrom(fromHash))
+                        .addAnchors(ByteString.copyFrom(toHash))
+                        .addMerklePaths(ByteString.EMPTY)
+                        .setAlgorithm(CHAIN_ALGORITHM)
+                        .setFullAudit(Arrays.equals(fromHash, new byte[HASH_LENGTH]))
+                        .build();
+        ProducerIdentity producer = buildProducerIdentity();
+        VerificationResult verification =
+                VerificationResult.newBuilder()
+                        .setIntegrity(VerificationStatus.VERIFIED)
+                        .setOrdering(VerificationStatus.VERIFIED)
+                        .setAuthenticity(VerificationStatus.VERIFIED)
+                        .setCompleteness(VerificationStatus.VERIFIED)
+                        .setSummary("External Mode: Onde Witness self-attested clean proof")
+                        .build();
+        OndeWitnessProof unsigned =
+                OndeWitnessProof.newBuilder()
+                        .setVersion(OWP_VERSION_PACKED)
+                        .setGeneratedAtHlc(toHlc)
+                        .setSubject(subject)
+                        .setChainProof(chainProof)
+                        .setProducer(producer)
+                        .setVerification(verification)
+                        .setSchemas(SchemaRegistry.getDefaultInstance())
+                        .build();
+
+        byte[] signature;
+        try {
+            Signature s = Signature.getInstance("SHA256withECDSA");
+            s.initSign(identity.signingKey());
+            s.update(unsigned.toByteArray());
+            signature = s.sign();
+        } catch (GeneralSecurityException e) {
+            throw new ProofPipelineException("ECDSA P-256 signing failed", e);
+        }
+        return unsigned.toBuilder().setProofSignature(ByteString.copyFrom(signature)).build();
+    }
+
+    private ProducerIdentity buildProducerIdentity() {
+        byte[] spkiDer = identity.verifyingKey().getEncoded();
+        if (spkiDer == null) {
+            throw new ProofPipelineException(
+                    "verifyingKey does not export X.509 SubjectPublicKeyInfo (algorithm "
+                            + identity.verifyingKey().getAlgorithm()
+                            + ")");
+        }
+        byte[] fingerprint;
+        try {
+            fingerprint = MessageDigest.getInstance("SHA-256").digest(spkiDer);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 must be available", e);
+        }
+        return ProducerIdentity.newBuilder()
+                .setPublicKeyPem(ByteString.copyFrom(pemEncode(spkiDer)))
+                .setKeyFingerprint(HexFormat.of().formatHex(fingerprint))
+                .setValidFromHlc(0L)
+                .build();
+    }
+
+    private static byte[] pemEncode(byte[] spkiDer) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("-----BEGIN PUBLIC KEY-----\n");
+        String b64 = Base64.getEncoder().encodeToString(spkiDer);
+        for (int i = 0; i < b64.length(); i += 64) {
+            sb.append(b64, i, Math.min(i + 64, b64.length())).append('\n');
+        }
+        sb.append("-----END PUBLIC KEY-----\n");
+        return sb.toString().getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** Output key shape: {@code witness/<instance>/<yyyy>/<MM>/<dd>/from-<hlc>-to-<hlc>.owp}. */
+    private String buildOutputKey(long fromHlc, long toHlc) {
+        Instant nowDay =
+                Instant.ofEpochMilli(System.currentTimeMillis()).truncatedTo(ChronoUnit.DAYS);
+        String date =
+                DateTimeFormatter.ISO_LOCAL_DATE
+                        .withLocale(Locale.ROOT)
+                        .withZone(ZoneOffset.UTC)
+                        .format(nowDay);
+        String[] parts = date.split("-");
+        return String.format(
+                Locale.ROOT,
+                "witness/%s/%s/%s/%s/from-%d-to-%d.owp",
+                identity.instanceId(),
+                parts[0],
+                parts[1],
+                parts[2],
+                fromHlc,
+                toHlc);
+    }
+
+    /** Notified after each {@code .owp} file is durably written. */
+    @FunctionalInterface
+    public interface OffsetCommitCallback {
+        void onDurableWrite(long upToHlc);
+    }
+
+    /** Visible for tests. */
+    EventChainBuilder chain() {
+        return chain;
+    }
+
+    /** Visible for tests / metrics. */
+    public synchronized int currentBufferSize() {
+        return currentLeaves.size();
     }
 }
