@@ -1,6 +1,12 @@
 /*
- * Copyright (c) 2026 The Onde Authors.
- * Licensed under the Business Source License 1.1.
+ * Copyright (c) 2026 Aryamind SARL. All rights reserved.
+ *
+ * This file is part of Onde commercial software.
+ * Use is governed by the proprietary license at the repository root
+ * (see LICENSE file). Commercial license terms apply.
+ *
+ * Unauthorized copying, distribution, modification, or use of this
+ * file, via any medium, is strictly prohibited.
  */
 package io.onde.witness.server;
 
@@ -30,9 +36,8 @@ import java.util.Base64;
  * openssl pkcs8 -topk8 -nocrypt -in witness.ec.key -out witness.key
  * </pre>
  *
- * <p>For MVP the loader rejects encrypted keys — passphrase wiring is post-MVP. The {@code
- * signing_key_passphrase_env} field in {@link WitnessServerConfig} is accepted but unused; it lands
- * when password-protected PEMs are wired in.
+ * <p>For MVP the loader rejects encrypted keys — passphrase wiring is post-MVP, gated on customer
+ * demand.
  *
  * <p>The public key is derived from the private key via the curve's generator point — no separate
  * {@code .pub} file is needed.

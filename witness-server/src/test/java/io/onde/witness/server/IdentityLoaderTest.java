@@ -1,6 +1,12 @@
 /*
- * Copyright (c) 2026 The Onde Authors.
- * Licensed under the Business Source License 1.1.
+ * Copyright (c) 2026 Aryamind SARL. All rights reserved.
+ *
+ * This file is part of Onde commercial software.
+ * Use is governed by the proprietary license at the repository root
+ * (see LICENSE file). Commercial license terms apply.
+ *
+ * Unauthorized copying, distribution, modification, or use of this
+ * file, via any medium, is strictly prohibited.
  */
 package io.onde.witness.server;
 
@@ -33,7 +39,7 @@ class IdentityLoaderTest {
         WitnessIdentity loaded =
                 IdentityLoader.load(
                         new WitnessServerConfig.IdentityConfig(
-                                "prod-witness-01", pem.toString(), null));
+                                "prod-witness-01", pem.toString()));
 
         assertThat(loaded.instanceId()).isEqualTo("prod-witness-01");
         // The derived public key bytes must match the keypair generator's
@@ -72,7 +78,7 @@ class IdentityLoaderTest {
                         () ->
                                 IdentityLoader.load(
                                         new WitnessServerConfig.IdentityConfig(
-                                                "w1", pem.toString(), null)))
+                                                "w1", pem.toString())))
                 .isInstanceOf(ConfigException.class)
                 .hasMessageContaining("encrypted");
     }
@@ -86,7 +92,7 @@ class IdentityLoaderTest {
                         () ->
                                 IdentityLoader.load(
                                         new WitnessServerConfig.IdentityConfig(
-                                                "w1", pem.toString(), null)))
+                                                "w1", pem.toString())))
                 .isInstanceOf(ConfigException.class)
                 .hasMessageContaining("BEGIN PRIVATE KEY");
     }
@@ -98,7 +104,7 @@ class IdentityLoaderTest {
                         () ->
                                 IdentityLoader.load(
                                         new WitnessServerConfig.IdentityConfig(
-                                                "w1", missing.toString(), null)))
+                                                "w1", missing.toString())))
                 .isInstanceOf(ConfigException.class)
                 .hasMessageContaining("does not exist");
     }
@@ -117,7 +123,7 @@ class IdentityLoaderTest {
                         () ->
                                 IdentityLoader.load(
                                         new WitnessServerConfig.IdentityConfig(
-                                                "w1", pem.toString(), null)))
+                                                "w1", pem.toString())))
                 .isInstanceOf(ConfigException.class)
                 .hasMessageContaining("Failed to parse signing key");
     }

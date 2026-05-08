@@ -1,6 +1,12 @@
 /*
- * Copyright (c) 2026 The Onde Authors.
- * Licensed under the Business Source License 1.1.
+ * Copyright (c) 2026 Aryamind SARL. All rights reserved.
+ *
+ * This file is part of Onde commercial software.
+ * Use is governed by the proprietary license at the repository root
+ * (see LICENSE file). Commercial license terms apply.
+ *
+ * Unauthorized copying, distribution, modification, or use of this
+ * file, via any medium, is strictly prohibited.
  */
 package io.onde.witness.server;
 
@@ -23,7 +29,6 @@ class WitnessConfigLoaderTest {
             identity:
               instance_id: prod-witness-01
               signing_key_path: /etc/onde/witness.key
-              signing_key_passphrase_env: WITNESS_KEY_PASSPHRASE
             log: payments
             input:
               type: kafka
@@ -49,7 +54,6 @@ class WitnessConfigLoaderTest {
         assertThat(config.log()).isEqualTo("payments");
         assertThat(config.identity().instanceId()).isEqualTo("prod-witness-01");
         assertThat(config.identity().signingKeyPath()).isEqualTo("/etc/onde/witness.key");
-        assertThat(config.identity().signingKeyPassphraseEnv()).isEqualTo("WITNESS_KEY_PASSPHRASE");
         assertThat(config.inputType()).isEqualTo("kafka");
         assertThat(config.input()).containsEntry("consumer_group", "onde-witness-payments");
         assertThat(config.outputType()).isEqualTo("filesystem");
