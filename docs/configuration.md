@@ -1,0 +1,385 @@
+# Onde Witness Configuration Reference
+
+This document describes every field accepted by Onde Witness YAML configuration. Witness is
+configured at startup via a YAML file, typically mounted into the container at
+`/etc/onde-witness/config.yaml`. The path is the single positional argument to the server
+entry point (`witness-server.jar /path/to/config.yaml`).
+
+The config schema is the public contract between the Witness server image and the operator
+deploying it. Every field documented below is implemented in the MVP build
+(`io.onde:witness-server` 0.1.0-SNAPSHOT). Fields described in early Witness design notes but
+not yet implemented are listed under [Planned, not yet implemented](#planned-not-yet-implemented)
+so operators don't waste time setting them.
+
+> **MVP scope notice.** The MVP config is intentionally minimal: identity + one log + one
+> input + one output + a rotation policy. Multi-log, encrypted signing keys, observability
+> tuning, and most output-side knobs (file mode, S3 storage class, SSE, etc.) are post-MVP.
+> See [Planned, not yet implemented](#planned-not-yet-implemented) below for the deferred list.
+
+## Minimal configuration
+
+The smallest valid config that produces a working Witness:
+
+```yaml
+identity:
+  instance_id: dev-witness
+  signing_key_path: /etc/onde-witness/keys/witness.key
+
+log: payments
+
+input:
+  type: kafka
+  bootstrap_servers: ["localhost:9092"]
+  topics: ["payments"]
+  consumer_group: dev-witness-payments
+
+output:
+  type: filesystem
+  path: /var/lib/onde-witness/output
+
+rotation:
+  interval: PT1H
+```
+
+Every required field is present. Witness with this config:
+
+- Loads the unencrypted EC P-256 signing key at `/etc/onde-witness/keys/witness.key`.
+- Consumes the `payments` topic from a single broker, starting from the earliest offset for
+  consumer group `dev-witness-payments`.
+- Writes one `.owp` file per hour into `/var/lib/onde-witness/output`.
+
+## Configuration sections
+
+### `identity`
+
+Witness identity — the instance ID embedded in produced `.owp` files and the path to the
+ECDSA P-256 signing key whose signature authenticates them.
+
+```yaml
+identity:
+  instance_id: prod-witness-eu-1
+  signing_key_path: /etc/onde-witness/keys/witness.key
+```
+
+| Field                          | Type   | Required | Default | Notes |
+|--------------------------------|--------|----------|---------|-------|
+| `instance_id`                  | string | yes      | —       | Non-blank. Stamped into `.owp` headers; visible to `onde-verify`. Operationally distinct Witness instances must use distinct IDs. |
+| `signing_key_path`             | string | yes      | —       | Non-blank. Filesystem path readable by the server process. PEM-encoded EC private key (P-256 / `prime256v1`). **Must be unencrypted at MVP** — see the [planned](#planned-not-yet-implemented) section for the encrypted-key roadmap. |
+
+**Security note.** The signing key authenticates every event Witness emits. Treat
+`signing_key_path` like any production secret — readable only by the Witness UID, never
+checked into source control, mounted from a Kubernetes Secret / Vault / KMS in production.
+
+### `log`
+
+The producer log identifier this Witness instance is responsible for. Stamped into every
+`.owp` file's subject metadata.
+
+```yaml
+log: payments
+```
+
+| Field | Type   | Required | Default | Notes |
+|-------|--------|----------|---------|-------|
+| `log` | string | yes      | —       | Non-blank. Free-form identifier — typically the source-system topic / stream name. One Witness instance handles one log; multi-log Witness is post-MVP. |
+
+### `input`
+
+Input adapter — where Witness reads source events from. The `type` field is a discriminator
+that selects which adapter parses the rest of the block.
+
+For MVP, only `kafka` is supported (provided by the `adapters-kafka-bridge` module via Java
+`ServiceLoader` registration on `EventSourceFactory`).
+
+```yaml
+input:
+  type: kafka
+  bootstrap_servers: ["broker1:9092", "broker2:9092", "broker3:9092"]
+  topics: ["payments"]
+  consumer_group: onde-witness-payments
+  starting_offset: earliest
+  poll_timeout_ms: 1000
+  max_poll_records: 500
+  security:
+    security.protocol: SASL_SSL
+    sasl.mechanism: SCRAM-SHA-512
+    sasl.jaas.config: >-
+      org.apache.kafka.common.security.scram.ScramLoginModule required
+      username="witness-consumer" password="${WITNESS_KAFKA_PASSWORD}";
+    ssl.truststore.location: /etc/onde-witness/kafka/truststore.jks
+    ssl.truststore.password: ${WITNESS_KAFKA_TRUSTSTORE_PASSWORD}
+```
+
+| Field                | Type            | Required | Default | Notes |
+|----------------------|-----------------|----------|---------|-------|
+| `type`               | string          | yes      | —       | Non-blank. Must be `kafka` at MVP. The discriminator picks an `EventSourceFactory` via `ServiceLoader`; a typo here surfaces a clear error at startup listing the registered factories. |
+| `bootstrap_servers`  | list of strings | yes      | —       | Non-empty. Kafka broker addresses. |
+| `topics`             | list of strings | yes      | —       | Non-empty. One or more Kafka topics to consume. The MVP wires multi-topic input but downstream `.owp` files carry a single `log` identifier (see `log` field above) — typically only one topic is listed. |
+| `consumer_group`     | string          | yes      | —       | Non-blank. Kafka consumer group ID. Witness commits offsets to Kafka on a per-group basis; restarting Witness with the same `consumer_group` resumes from the last committed offset. Multiple Witness instances sharing the same `consumer_group` divide partitions between them. |
+| `starting_offset`    | enum            | no       | `earliest` | `earliest` or `latest`. Where to start reading when no committed offset exists for `consumer_group`. Once an offset is committed, this value is ignored on restart. |
+| `poll_timeout_ms`    | int             | no       | `1000`  | Must be > 0. How long the consumer's `poll()` call blocks waiting for records each iteration. |
+| `max_poll_records`   | int             | no       | `500`   | Must be > 0. Maximum number of records returned in a single `poll()` call. Maps to Kafka client `max.poll.records`. |
+| `security`           | map             | no       | `{}`    | **Pass-through map** of arbitrary Kafka client properties — keys and values are forwarded verbatim into the `KafkaConsumer` configuration. Use this for SASL, SSL/TLS, custom serializers, and any other Kafka-specific tuning. The Witness server does not interpret or validate keys in this map; misspellings surface as Kafka client errors at startup. |
+
+**Offset commit semantics.** Witness disables Kafka's auto-commit and only commits offsets
+after the `.owp` file containing the events those offsets represent has been durably written
+to the configured output. A crash mid-rotation re-delivers the un-acked events from the last
+durable rotation; the resulting `.owp` file is byte-identical to one produced by a non-crashing
+instance for the same offset range.
+
+**Multi-instance scaling.** Witness instances sharing a `consumer_group` divide partitions
+between them. To scale horizontally, add another Witness instance with the same group ID; to
+shrink, stop one. Kafka's group rebalance protocol handles partition reassignment.
+
+### `output`
+
+Output destination — where `.owp` files are written. The `type` discriminator selects the
+output adapter.
+
+For MVP, two outputs are supported: `filesystem` (provided by `witness-core`) and `s3`
+(provided by `witness-sink-s3`).
+
+#### `output.filesystem`
+
+```yaml
+output:
+  type: filesystem
+  path: /var/lib/onde-witness/output
+```
+
+| Field  | Type   | Required | Default | Notes |
+|--------|--------|----------|---------|-------|
+| `type` | string | yes      | —       | Must be `filesystem`. |
+| `path` | string | yes      | —       | Non-blank. Directory that exists and is writable by the Witness UID. Witness writes `<root-hash>.owp.tmp`, `fsync`s it, then renames to `<root-hash>.owp` — atomic on POSIX. |
+
+#### `output.s3`
+
+```yaml
+output:
+  type: s3
+  bucket: customer-audit-trail
+  region: eu-west-1
+  prefix: onde-witness/eu-prod/
+  endpoint_override: null   # null for AWS S3; set for MinIO / Backblaze / DigitalOcean Spaces
+  access_key: null          # null = use AWS default credential chain (preferred on EC2/EKS)
+  secret_key: null
+```
+
+| Field               | Type   | Required | Default | Notes |
+|---------------------|--------|----------|---------|-------|
+| `type`              | string | yes      | —       | Must be `s3`. |
+| `bucket`            | string | yes      | —       | Non-blank. S3 bucket name. Must exist; Witness must have write access. |
+| `region`            | string | yes      | —       | Non-blank. AWS region (e.g. `eu-west-1`). |
+| `prefix`            | string | no       | `""`    | Key prefix prepended to every uploaded `.owp` file. Useful for grouping by year, region, environment. |
+| `endpoint_override` | string | no       | absent  | For S3-compatible services (MinIO, Backblaze B2, DigitalOcean Spaces). Leave unset for AWS S3 itself. |
+| `access_key`        | string | no       | absent  | If both `access_key` and `secret_key` are set, Witness uses static credentials. Otherwise the AWS default credential provider chain is used (instance profile / environment variables / `~/.aws/credentials`). Static credentials in YAML are **not recommended** in production — prefer instance profiles. |
+| `secret_key`        | string | no       | absent  | See `access_key`. |
+
+**Authentication, recommended order.** (1) IAM instance profile on EC2/EKS (no config
+needed). (2) Standard AWS env vars `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` picked up by
+the default credential chain. (3) Explicit `access_key` / `secret_key` in YAML — only when
+the deployment environment cannot supply credentials any other way.
+
+### `rotation`
+
+Rotation policy — when Witness closes the in-progress `.owp` file and starts a new one.
+
+```yaml
+rotation:
+  interval: PT1H            # ISO-8601 duration; absent disables time-based rotation
+  max_event_count: 10000    # 0 disables count-based rotation
+  max_size_mb: 100          # 0 disables size-based rotation
+```
+
+| Field              | Type     | Required | Default | Notes |
+|--------------------|----------|----------|---------|-------|
+| `interval`         | Duration | one of three | absent  | ISO-8601 duration string (`PT1H` = 1 hour, `PT15M` = 15 minutes, `P1D` = 1 day). Absent / null disables time-based rotation. |
+| `max_event_count`  | long     | one of three | `0`     | Must be ≥ 0. `0` disables count-based rotation. |
+| `max_size_mb`      | long     | one of three | `0`     | Must be ≥ 0. `0` disables size-based rotation. Internally converted to bytes. |
+
+**At least one bound is required.** A config with all three of `interval` absent,
+`max_event_count: 0`, and `max_size_mb: 0` is rejected at startup — without a rotation
+trigger, Witness would never produce an `.owp` file.
+
+When multiple bounds are set, **whichever fires first** triggers rotation.
+
+## Environment variables
+
+The MVP exposes no Witness-side environment-variable override mechanism. All Witness
+configuration is read from the YAML file at startup.
+
+For Kafka secrets, use the standard Kafka client `${ENV_VAR}` substitution syntax inside the
+`input.security` map (Kafka clients support this natively). Example:
+
+```yaml
+input:
+  security:
+    sasl.jaas.config: >-
+      org.apache.kafka.common.security.plain.PlainLoginModule required
+      username="witness" password="${WITNESS_KAFKA_PASSWORD}";
+```
+
+For AWS S3 credentials, prefer IAM instance profiles or the standard
+`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` env vars (picked up by the default credential
+chain) over embedding credentials in YAML.
+
+## Validation
+
+Witness validates the entire config at startup before consuming any events. Invalid config
+produces a fail-fast `ConfigException` with a specific message. Common errors:
+
+| Error message | Cause | Fix |
+|---|---|---|
+| `Failed to read Witness config from <path>` | File missing, unreadable, or malformed YAML | Confirm path is mounted into the container; check YAML syntax with `yamllint` |
+| `identity.instance_id must not be blank` | `instance_id` empty or absent | Set `identity.instance_id` |
+| `identity.signing_key_path must not be blank` | `signing_key_path` empty or absent | Set `identity.signing_key_path` to a readable PEM file |
+| `config.log must not be blank` | `log:` field missing or empty | Set the top-level `log:` field |
+| `config.input.type must be set` | `input:` block missing or `type:` absent | Set `input.type: kafka` |
+| `config.output.type must be set` | `output:` block missing or `type:` absent | Set `output.type` to `filesystem` or `s3` |
+| `rotation must have at least one bound (interval, max_event_count, or max_size_mb)` | All three rotation fields are zero / absent | Set at least one rotation trigger |
+| `bootstrapServers must not be empty` | Kafka `bootstrap_servers` is `[]` | Set at least one broker address |
+| `topics must not be empty` | Kafka `topics` is `[]` | Set at least one topic |
+| `filesystem output requires a non-empty 'path' field` | `output.path` missing | Set `output.path` to a writable directory |
+| `s3 output requires a non-empty 'bucket' field` | `output.bucket` missing | Set `output.bucket` |
+| `s3 output requires a non-empty 'region' field` | `output.region` missing | Set `output.region` |
+| `Unknown EventSourceFactory: <type>` | `input.type` doesn't match any registered factory | At MVP, must be `kafka`. Check the Witness image flavor matches your input system. |
+| `Unknown ProofWriterFactory: <type>` | `output.type` doesn't match any registered factory | Must be `filesystem` or `s3`. The s3 factory is in `witness-sink-s3`; confirm it's on the classpath of the image flavor. |
+
+The YAML loader is configured with `FAIL_ON_UNKNOWN_PROPERTIES` enabled — a misspelled top-
+level key (e.g. `iduentity:` instead of `identity:`) fails at startup rather than silently
+falling through to defaults.
+
+## Example configurations
+
+### Local development (filesystem output, plaintext Kafka)
+
+```yaml
+identity:
+  instance_id: dev-witness
+  signing_key_path: ./witness-key/witness.key
+
+log: orders
+
+input:
+  type: kafka
+  bootstrap_servers: ["localhost:9092"]
+  topics: ["orders"]
+  consumer_group: dev-witness-orders
+  starting_offset: earliest
+
+output:
+  type: filesystem
+  path: ./output
+
+rotation:
+  interval: PT1M          # rotate every minute for fast feedback during dev
+  max_event_count: 1000
+```
+
+### Production EU deployment (S3 output, SASL_SSL Kafka, multi-instance)
+
+```yaml
+identity:
+  instance_id: prod-witness-eu-1
+  signing_key_path: /etc/onde-witness/keys/witness.key
+
+log: payments
+
+input:
+  type: kafka
+  bootstrap_servers:
+    - kafka-1.eu-prod.internal:9093
+    - kafka-2.eu-prod.internal:9093
+    - kafka-3.eu-prod.internal:9093
+  topics: ["payments-prod"]
+  consumer_group: onde-witness-payments-prod
+  starting_offset: earliest
+  max_poll_records: 1000
+  security:
+    security.protocol: SASL_SSL
+    sasl.mechanism: SCRAM-SHA-512
+    sasl.jaas.config: >-
+      org.apache.kafka.common.security.scram.ScramLoginModule required
+      username="onde-witness" password="${WITNESS_KAFKA_PASSWORD}";
+    ssl.truststore.location: /etc/onde-witness/kafka/truststore.jks
+    ssl.truststore.password: ${WITNESS_KAFKA_TRUSTSTORE_PASSWORD}
+
+output:
+  type: s3
+  bucket: customer-onde-audit-trail
+  region: eu-west-1
+  prefix: payments/2026/
+
+rotation:
+  interval: PT1H
+  max_size_mb: 100
+```
+
+Run multiple instances of this config (with distinct `instance_id` values) to scale
+horizontally; the shared `consumer_group` divides partitions between them.
+
+### Sales demo (matches `examples/sales-demo/witness-config.yaml`)
+
+```yaml
+identity:
+  instance_id: demo-witness
+  signing_key_path: /witness-key/witness.key
+
+log: orders
+
+input:
+  type: kafka
+  bootstrap_servers: ["kafka:9092"]
+  topics: ["orders"]
+  consumer_group: demo-witness-orders
+  starting_offset: earliest
+
+output:
+  type: filesystem
+  path: /output
+
+rotation:
+  interval: PT10S         # rotate every 10 seconds — demo wants visible output fast
+  max_event_count: 100
+```
+
+This is the config the 60-second `docker compose up` demo loads — see
+`examples/sales-demo/README.md`.
+
+## Planned, not yet implemented
+
+The following knobs appear in some early Witness design notes but are **not** part of the
+0.1.0-SNAPSHOT config schema. Setting them in YAML produces an `UnrecognizedPropertyException`
+at startup (the loader has `FAIL_ON_UNKNOWN_PROPERTIES` enabled). They are listed here so
+operators do not waste time wiring them up.
+
+- **Encrypted signing keys (passphrase-protected).** Not supported at MVP — `IdentityLoader`
+  rejects encrypted PEMs outright. Customer demand will trigger implementation in a future
+  minor release; the YAML field will be reintroduced at that point.
+- **`output.filesystem.filename_template`, `file_mode`, `directory_mode`.** Filesystem
+  writer uses the root hash as the filename and inherits the process umask for permissions.
+- **`output.s3.sse`, `storage_class`, `multipart_threshold_mb`.** S3 writer uses bucket
+  defaults for encryption and storage class; AWS SDK chooses multipart upload size
+  automatically. Tune via the S3 bucket policy / lifecycle rules if needed.
+- **`proof_pipeline` block.** Buffer sizing, WAL, signature-algorithm selection, and OWP
+  format version are compile-time / hard-coded today. No runtime tuning is exposed.
+- **`observability` block.** Logging level / format, Prometheus metrics endpoint, health
+  endpoints, and OpenTelemetry tracing are not yet runtime-configurable. Logging today is
+  via the SLF4J binding bundled in the image (defaults to JSON on `stdout`).
+- **`output.rotation`.** Rotation is a top-level block, not nested inside `output`. The
+  per-output-rotation override mentioned in early designs was dropped — one rotation
+  policy applies across all outputs.
+- **Generic `WITNESS_<SECTION>_<FIELD>` env-var override pattern.** Not implemented. For
+  Kafka secrets, use Kafka's native `${ENV_VAR}` substitution syntax inside
+  `input.security`; for AWS, use IAM or the standard AWS env vars.
+
+When customer requests prove a deferred field is necessary, it lands in a future Witness
+release; until then the MVP scope stays disciplined.
+
+## See also
+
+- `examples/sales-demo/witness-config.yaml` — the live-running 60-second demo config
+- `witness-server/src/main/java/io/onde/witness/server/WitnessServerConfig.java` — the
+  Java record this YAML is bound to
+- `witness-server/src/main/java/io/onde/witness/server/WitnessConfigLoader.java` — the
+  YAML loader (`com.fasterxml.jackson.dataformat.yaml.YAMLMapper`)
