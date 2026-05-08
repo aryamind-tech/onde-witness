@@ -43,6 +43,12 @@ import java.util.Objects;
  *   interval: PT1H            # ISO-8601 duration; null/absent disables
  *   max_event_count: 10000    # 0 disables
  *   max_size_mb: 100          # 0 disables
+ *
+ * # D43 — mirrors of OndeNodeServerConfig.segmentRotationUtcHour /
+ * # segmentMaxBytes. Optional; defaults match the producer side
+ * # (00:00 UTC, 128 MiB) so configs that omit them stay aligned.
+ * segment_rotation_utc_hour: 0
+ * segment_max_bytes: 134217728
  * </pre>
  */
 public record WitnessServerConfig(
@@ -50,7 +56,19 @@ public record WitnessServerConfig(
         @JsonProperty("log") String log,
         @JsonProperty("input") Map<String, Object> input,
         @JsonProperty("output") Map<String, Object> output,
-        @JsonProperty("rotation") RotationConfig rotation) {
+        @JsonProperty("rotation") RotationConfig rotation,
+        @JsonProperty("segment_rotation_utc_hour") Integer segmentRotationUtcHour,
+        @JsonProperty("segment_max_bytes") Long segmentMaxBytes) {
+
+    /**
+     * Defaults mirror {@code OndeNodeServerConfig.DEFAULT_SEGMENT_ROTATION_UTC_HOUR} and
+     * {@code DEFAULT_SEGMENT_MAX_BYTES} in onde-store. Kept as local constants so
+     * onde-witness does not depend on onde-store; the source-of-truth pairing is documented in
+     * {@code onde/docs/SPEC_DECISIONS.md} D43.
+     */
+    public static final int DEFAULT_SEGMENT_ROTATION_UTC_HOUR = 0;
+    public static final long DEFAULT_SEGMENT_MAX_BYTES = 134_217_728L;
+    public static final long MIN_SEGMENT_MAX_BYTES = 1_048_576L;
 
     public WitnessServerConfig {
         Objects.requireNonNull(identity, "identity");
@@ -67,6 +85,28 @@ public record WitnessServerConfig(
         if (!(output.get("type") instanceof String) || ((String) output.get("type")).isBlank()) {
             throw new ConfigException("config.output.type must be set");
         }
+        if (segmentRotationUtcHour != null
+                && (segmentRotationUtcHour < 0 || segmentRotationUtcHour > 23)) {
+            throw new ConfigException(
+                    "segment_rotation_utc_hour must be 0..23, got " + segmentRotationUtcHour);
+        }
+        if (segmentMaxBytes != null && segmentMaxBytes <= MIN_SEGMENT_MAX_BYTES) {
+            throw new ConfigException(
+                    "segment_max_bytes must be > " + MIN_SEGMENT_MAX_BYTES
+                            + " (1 MiB), got " + segmentMaxBytes);
+        }
+    }
+
+    /** Effective UTC hour-of-day for D43 segment rotation, defaulting when YAML omits the field. */
+    public int effectiveSegmentRotationUtcHour() {
+        return segmentRotationUtcHour != null
+                ? segmentRotationUtcHour
+                : DEFAULT_SEGMENT_ROTATION_UTC_HOUR;
+    }
+
+    /** Effective soft-cap on segment size in bytes, defaulting when YAML omits the field. */
+    public long effectiveSegmentMaxBytes() {
+        return segmentMaxBytes != null ? segmentMaxBytes : DEFAULT_SEGMENT_MAX_BYTES;
     }
 
     /** Convenience accessor for the {@code input.type} discriminator. */
