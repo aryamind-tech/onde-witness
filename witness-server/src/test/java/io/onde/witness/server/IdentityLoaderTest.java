@@ -38,8 +38,7 @@ class IdentityLoaderTest {
 
         WitnessIdentity loaded =
                 IdentityLoader.load(
-                        new WitnessServerConfig.IdentityConfig(
-                                "prod-witness-01", pem.toString()));
+                        new WitnessServerConfig.IdentityConfig("prod-witness-01", pem.toString()));
 
         assertThat(loaded.instanceId()).isEqualTo("prod-witness-01");
         // The derived public key bytes must match the keypair generator's

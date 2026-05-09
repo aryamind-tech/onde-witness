@@ -61,12 +61,13 @@ public record WitnessServerConfig(
         @JsonProperty("segment_max_bytes") Long segmentMaxBytes) {
 
     /**
-     * Defaults mirror {@code OndeNodeServerConfig.DEFAULT_SEGMENT_ROTATION_UTC_HOUR} and
-     * {@code DEFAULT_SEGMENT_MAX_BYTES} in onde-store. Kept as local constants so
-     * onde-witness does not depend on onde-store; the source-of-truth pairing is documented in
-     * {@code onde/docs/SPEC_DECISIONS.md} D43.
+     * Defaults mirror {@code OndeNodeServerConfig.DEFAULT_SEGMENT_ROTATION_UTC_HOUR} and {@code
+     * DEFAULT_SEGMENT_MAX_BYTES} in onde-store. Kept as local constants so onde-witness does not
+     * depend on onde-store; the source-of-truth pairing is documented in {@code
+     * onde/docs/SPEC_DECISIONS.md} D43.
      */
     public static final int DEFAULT_SEGMENT_ROTATION_UTC_HOUR = 0;
+
     public static final long DEFAULT_SEGMENT_MAX_BYTES = 134_217_728L;
     public static final long MIN_SEGMENT_MAX_BYTES = 1_048_576L;
 
@@ -92,8 +93,10 @@ public record WitnessServerConfig(
         }
         if (segmentMaxBytes != null && segmentMaxBytes <= MIN_SEGMENT_MAX_BYTES) {
             throw new ConfigException(
-                    "segment_max_bytes must be > " + MIN_SEGMENT_MAX_BYTES
-                            + " (1 MiB), got " + segmentMaxBytes);
+                    "segment_max_bytes must be > "
+                            + MIN_SEGMENT_MAX_BYTES
+                            + " (1 MiB), got "
+                            + segmentMaxBytes);
         }
     }
 

@@ -229,6 +229,11 @@ public final class ProofPipeline implements AutoCloseable {
                         .setFromHlc(fromHlc)
                         .setToHlc(toHlc)
                         .build();
+        // D43.9 — External Mode is single-segment in v0.1.0. Multi-segment Merkle is Native
+        // Mode (NativeProofGenerator) only; bringing it to the witness-side requires per-segment
+        // tree maintenance over the streaming event source (Kafka, S3, etc.) and is post-MVP,
+        // customer-driven. Anchors here are chain hashes, NOT segment roots — verifier handles
+        // both encodings. See onde/docs/SPEC_DECISIONS.md D43.9.
         ChainProof chainProof =
                 ChainProof.newBuilder()
                         .addAnchors(ByteString.copyFrom(fromHash))
