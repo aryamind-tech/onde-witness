@@ -12,7 +12,10 @@ package io.onde.witness.server;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.onde.witness.core.RotationPolicy;
+import io.onde.witness.core.anchor.TimeAnchoringConfig;
+import io.onde.witness.core.anchor.TimeAnchoringConfig.TsaEndpoint;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -49,6 +52,20 @@ import java.util.Objects;
  * # (00:00 UTC, 128 MiB) so configs that omit them stay aligned.
  * segment_rotation_utc_hour: 0
  * segment_max_bytes: 134217728
+ *
+ * # D50 — external time anchoring (RFC 3161). Optional; disabled when
+ * # the stanza is absent. When enabled, the Witness emits an
+ * # ExternalTimeAnchor lifecycle event onto the chain on every cadence
+ * # tick.
+ * time_anchoring:
+ *   enabled: true
+ *   tsa_endpoints:
+ *     - url: "http://timestamp.digicert.com"
+ *       identity: "DigiCert SHA-256 RSA4096 TSA"
+ *     - url: "https://freetsa.org/tsr"
+ *       identity: "FreeTSA"
+ *   cadence: PT1H
+ *   redundancy: 1
  * </pre>
  */
 public record WitnessServerConfig(
@@ -58,7 +75,8 @@ public record WitnessServerConfig(
         @JsonProperty("output") Map<String, Object> output,
         @JsonProperty("rotation") RotationConfig rotation,
         @JsonProperty("segment_rotation_utc_hour") Integer segmentRotationUtcHour,
-        @JsonProperty("segment_max_bytes") Long segmentMaxBytes) {
+        @JsonProperty("segment_max_bytes") Long segmentMaxBytes,
+        @JsonProperty("time_anchoring") TimeAnchoringSection timeAnchoring) {
 
     /**
      * Defaults mirror {@code OndeNodeServerConfig.DEFAULT_SEGMENT_ROTATION_UTC_HOUR} and {@code
@@ -131,6 +149,43 @@ public record WitnessServerConfig(
                 rotation.maxEventCount(),
                 rotation.maxSizeMb() * 1024L * 1024L);
     }
+
+    /**
+     * Translate the YAML-side {@link TimeAnchoringSection} into the witness-core {@link
+     * TimeAnchoringConfig}. Returns {@link TimeAnchoringConfig#disabled()} when the YAML stanza is
+     * absent or {@code enabled: false} (D50.3 — anchoring is opt-in; default behaviour unchanged).
+     */
+    public TimeAnchoringConfig toTimeAnchoringConfig() {
+        if (timeAnchoring == null || !timeAnchoring.enabled()) {
+            return TimeAnchoringConfig.disabled();
+        }
+        List<TsaEndpoint> endpoints =
+                timeAnchoring.tsaEndpoints() == null
+                        ? List.of()
+                        : timeAnchoring.tsaEndpoints().stream()
+                                .map(e -> new TsaEndpoint(e.url(), e.identity()))
+                                .toList();
+        Duration cadence =
+                timeAnchoring.cadence() != null
+                        ? timeAnchoring.cadence()
+                        : TimeAnchoringConfig.DEFAULT_CADENCE;
+        int redundancy =
+                timeAnchoring.redundancy() != null
+                        ? timeAnchoring.redundancy()
+                        : TimeAnchoringConfig.DEFAULT_REDUNDANCY;
+        return new TimeAnchoringConfig(true, endpoints, cadence, redundancy);
+    }
+
+    /** YAML stanza for {@code time_anchoring}. All fields optional in YAML. */
+    public record TimeAnchoringSection(
+            @JsonProperty("enabled") boolean enabled,
+            @JsonProperty("tsa_endpoints") List<TsaEndpointSection> tsaEndpoints,
+            @JsonProperty("cadence") Duration cadence,
+            @JsonProperty("redundancy") Integer redundancy) {}
+
+    /** YAML stanza for one entry of {@code tsa_endpoints}. */
+    public record TsaEndpointSection(
+            @JsonProperty("url") String url, @JsonProperty("identity") String identity) {}
 
     /** Witness identity stanza. */
     public record IdentityConfig(

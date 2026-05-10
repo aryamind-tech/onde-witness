@@ -22,3 +22,17 @@ output:
 rotation:
   max_event_count: 25
   max_size_mb: 0
+
+# D50 — external time anchoring (RFC 3161). Disabled by default; uncomment
+# the stanza below to anchor the chain to a trusted-timestamp authority on
+# every cadence tick. Anchoring is opt-in; the chain is fully integrity-
+# checkable without it. See onde/docs/SPEC_DECISIONS.md D50 for details.
+# time_anchoring:
+#   enabled: true
+#   tsa_endpoints:
+#     - url: "http://timestamp.digicert.com"
+#       identity: "DigiCert SHA-256 RSA4096 TSA"
+#     - url: "https://freetsa.org/tsr"
+#       identity: "FreeTSA"
+#   cadence: PT1H
+#   redundancy: 1
