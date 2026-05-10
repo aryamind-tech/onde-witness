@@ -10,7 +10,10 @@
  */
 package io.onde.witness.server;
 
+import io.onde.sdk.pkcs11.Pkcs11EventSigner;
+import io.onde.sdk.pkcs11.Pkcs11Exception;
 import io.onde.witness.core.WitnessIdentity;
+import io.onde.witness.server.WitnessServerConfig.Pkcs11Block;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,6 +50,9 @@ public final class IdentityLoader {
     private IdentityLoader() {}
 
     public static WitnessIdentity load(WitnessServerConfig.IdentityConfig config) {
+        if (config.usesPkcs11()) {
+            return loadPkcs11(config);
+        }
         Path keyFile = Paths.get(config.signingKeyPath());
         if (!Files.isRegularFile(keyFile)) {
             throw new ConfigException(
@@ -79,6 +85,54 @@ public final class IdentityLoader {
         } catch (Exception e) {
             throw new ConfigException(
                     "Failed to parse signing key at " + keyFile + ": " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Load a Witness identity from a PKCS#11 token (D52, prompt 09.16). Resolves the PIN from the
+     * env var named in the YAML, opens (or reuses) a SunPKCS11 provider, looks up the alias, and
+     * wraps the resulting JCA {@link PrivateKey} / {@link PublicKey} in a {@link WitnessIdentity}.
+     *
+     * <p>The Witness's downstream code (proof signing) operates on JCA {@link PrivateKey} the same
+     * way regardless of whether the key lives in software or in an HSM — the produced signature
+     * bytes are byte-identical (D52.1).
+     */
+    private static WitnessIdentity loadPkcs11(WitnessServerConfig.IdentityConfig config) {
+        Pkcs11Block block = config.effectivePkcs11();
+        Path lib = Paths.get(block.library());
+        if (!Files.isRegularFile(lib)) {
+            throw new ConfigException(
+                    "identity.signing.pkcs11.library does not exist or is not a regular file: "
+                            + lib);
+        }
+        String pin = System.getenv(block.pinEnv());
+        if (pin == null || pin.isEmpty()) {
+            throw new ConfigException(
+                    "identity.signing.pkcs11.pin_env="
+                            + block.pinEnv()
+                            + " is unset or empty — populate the env var before launching the"
+                            + " Witness");
+        }
+        char[] pinChars = pin.toCharArray();
+        try {
+            Pkcs11EventSigner signer =
+                    Pkcs11EventSigner.forSlot(lib, block.slot(), pinChars, block.keyAlias());
+            PrivateKey privateKey = signer.privateKey();
+            PublicKey publicKey = signer.publicKey();
+            if (publicKey == null) {
+                throw new ConfigException(
+                        "PKCS#11 alias '"
+                                + block.keyAlias()
+                                + "' on slot "
+                                + block.slot()
+                                + " has no associated public key — the token must store a"
+                                + " certificate (created automatically by `onde key gen --pkcs11`)"
+                                + " so the Witness can publish its verifying key");
+            }
+            return new WitnessIdentity(config.instanceId(), privateKey, publicKey);
+        } catch (Pkcs11Exception e) {
+            throw new ConfigException(
+                    "Failed to load PKCS#11 identity for instance " + config.instanceId(), e);
         }
     }
 

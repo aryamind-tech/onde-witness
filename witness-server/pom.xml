@@ -31,6 +31,16 @@
             <version>${project.version}</version>
         </dependency>
 
+        <!-- D52 / 09.16: PKCS#11-backed signing path. Pulls Pkcs11EventSigner +
+             Pkcs11Config via the open SDK. The witness-server only uses these
+             when identity.signing.type=pkcs11 in the YAML; software signing
+             remains the default. -->
+        <dependency>
+            <groupId>ma.aryamind.onde</groupId>
+            <artifactId>onde-sdk-java-core</artifactId>
+            <version>${onde.protocol.version}</version>
+        </dependency>
+
         <!-- Output sinks beyond the filesystem default. Bundled
              unconditionally; runtime config selects which is active. The
              AWS SDK arrives as a transitive of witness-sink-s3. -->

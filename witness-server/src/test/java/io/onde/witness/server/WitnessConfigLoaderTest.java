@@ -196,6 +196,150 @@ class WitnessConfigLoaderTest {
                 .hasMessageContaining("Failed to read");
     }
 
+    // ---- D52 / 09.16: PKCS#11 identity config tests --------------------------------------------
+
+    @Test
+    void loadsPkcs11IdentityStanza() throws Exception {
+        Path file =
+                writeYaml(
+                        """
+                        identity:
+                          instance_id: prod-witness-hsm-1
+                          signing:
+                            type: pkcs11
+                            pkcs11:
+                              library: /usr/lib/softhsm/libsofthsm2.so
+                              slot: 0
+                              pin_env: HSM_PIN
+                              key_alias: onde-producer-key
+                        log: payments
+                        input: { type: kafka }
+                        output: { type: filesystem, path: /tmp }
+                        rotation: { interval: PT1H, max_event_count: 0, max_size_mb: 0 }
+                        """);
+
+        WitnessServerConfig config = new WitnessConfigLoader().load(file);
+
+        assertThat(config.identity().instanceId()).isEqualTo("prod-witness-hsm-1");
+        assertThat(config.identity().usesPkcs11()).isTrue();
+        assertThat(config.identity().signingKeyPath()).isNull();
+        assertThat(config.identity().effectivePkcs11().library())
+                .isEqualTo("/usr/lib/softhsm/libsofthsm2.so");
+        assertThat(config.identity().effectivePkcs11().slot()).isZero();
+        assertThat(config.identity().effectivePkcs11().pinEnv()).isEqualTo("HSM_PIN");
+        assertThat(config.identity().effectivePkcs11().keyAlias()).isEqualTo("onde-producer-key");
+    }
+
+    @Test
+    void rejectsBothSigningKeyPathAndPkcs11() throws Exception {
+        Path file =
+                writeYaml(
+                        """
+                        identity:
+                          instance_id: w1
+                          signing_key_path: /tmp/k
+                          signing:
+                            type: pkcs11
+                            pkcs11:
+                              library: /usr/lib/softhsm/libsofthsm2.so
+                              slot: 0
+                              pin_env: HSM_PIN
+                              key_alias: a
+                        log: payments
+                        input: { type: kafka }
+                        output: { type: filesystem, path: /tmp }
+                        rotation: { interval: PT1H, max_event_count: 0, max_size_mb: 0 }
+                        """);
+
+        assertThatThrownBy(() -> new WitnessConfigLoader().load(file))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("cannot specify both");
+    }
+
+    @Test
+    void rejectsPkcs11WithoutPkcs11Block() throws Exception {
+        Path file =
+                writeYaml(
+                        """
+                        identity:
+                          instance_id: w1
+                          signing:
+                            type: pkcs11
+                        log: payments
+                        input: { type: kafka }
+                        output: { type: filesystem, path: /tmp }
+                        rotation: { interval: PT1H, max_event_count: 0, max_size_mb: 0 }
+                        """);
+
+        assertThatThrownBy(() -> new WitnessConfigLoader().load(file))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("requires the identity.signing.pkcs11 block");
+    }
+
+    @Test
+    void rejectsPkcs11BlockWithMissingFields() throws Exception {
+        Path file =
+                writeYaml(
+                        """
+                        identity:
+                          instance_id: w1
+                          signing:
+                            type: pkcs11
+                            pkcs11:
+                              library: ""
+                              slot: 0
+                              pin_env: HSM_PIN
+                              key_alias: a
+                        log: payments
+                        input: { type: kafka }
+                        output: { type: filesystem, path: /tmp }
+                        rotation: { interval: PT1H, max_event_count: 0, max_size_mb: 0 }
+                        """);
+
+        assertThatThrownBy(() -> new WitnessConfigLoader().load(file))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("library");
+    }
+
+    @Test
+    void rejectsIdentityWithNeitherSigningKeyPathNorPkcs11() throws Exception {
+        Path file =
+                writeYaml(
+                        """
+                        identity:
+                          instance_id: w1
+                        log: payments
+                        input: { type: kafka }
+                        output: { type: filesystem, path: /tmp }
+                        rotation: { interval: PT1H, max_event_count: 0, max_size_mb: 0 }
+                        """);
+
+        assertThatThrownBy(() -> new WitnessConfigLoader().load(file))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("signing_key_path");
+    }
+
+    @Test
+    void acceptsExplicitSoftwareTypeWithSigningKeyPath() throws Exception {
+        Path file =
+                writeYaml(
+                        """
+                        identity:
+                          instance_id: w1
+                          signing_key_path: /tmp/k
+                          signing:
+                            type: software
+                        log: payments
+                        input: { type: kafka }
+                        output: { type: filesystem, path: /tmp }
+                        rotation: { interval: PT1H, max_event_count: 0, max_size_mb: 0 }
+                        """);
+
+        WitnessServerConfig config = new WitnessConfigLoader().load(file);
+        assertThat(config.identity().usesPkcs11()).isFalse();
+        assertThat(config.identity().signingKeyPath()).isEqualTo("/tmp/k");
+    }
+
     private Path writeYaml(String body) throws Exception {
         Path file = tempDir.resolve("witness.yaml");
         Files.writeString(file, body, StandardCharsets.UTF_8);

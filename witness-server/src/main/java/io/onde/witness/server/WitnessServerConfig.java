@@ -187,19 +187,107 @@ public record WitnessServerConfig(
     public record TsaEndpointSection(
             @JsonProperty("url") String url, @JsonProperty("identity") String identity) {}
 
-    /** Witness identity stanza. */
+    /**
+     * Witness identity stanza. Carries the instance id and exactly one signing-key descriptor —
+     * either a software PEM path ({@code signing_key_path}) or a PKCS#11 hardware-backed key
+     * descriptor ({@code signing.type: pkcs11}, D52.2, prompt 09.16).
+     *
+     * <p>The two-shape design preserves backward compatibility: existing YAML files that ship only
+     * {@code signing_key_path} continue to load. New deployments wire the {@code signing} stanza
+     * with {@code type: pkcs11} to opt into hardware-backed signing.
+     *
+     * <p>Validation rule: exactly one of {@code signing_key_path} (legacy / software-default) or
+     * {@code signing.type: pkcs11} must be present. {@code signing.type: software} on its own is
+     * accepted and routes back to {@code signing_key_path}.
+     */
     public record IdentityConfig(
             @JsonProperty("instance_id") String instanceId,
-            @JsonProperty("signing_key_path") String signingKeyPath) {
+            @JsonProperty("signing_key_path") String signingKeyPath,
+            @JsonProperty("signing") SigningConfig signing) {
 
         public IdentityConfig {
             Objects.requireNonNull(instanceId, "instance_id");
-            Objects.requireNonNull(signingKeyPath, "signing_key_path");
             if (instanceId.isBlank()) {
                 throw new ConfigException("identity.instance_id must not be blank");
             }
-            if (signingKeyPath.isBlank()) {
-                throw new ConfigException("identity.signing_key_path must not be blank");
+            // Resolve which signing path is configured.
+            boolean hasLegacyPath = signingKeyPath != null && !signingKeyPath.isBlank();
+            String type = signing == null ? null : signing.type();
+            boolean hasPkcs11 = "pkcs11".equalsIgnoreCase(type);
+            boolean hasSoftwareViaSigning =
+                    signing != null && (type == null || "software".equalsIgnoreCase(type));
+            if (!hasLegacyPath && !hasPkcs11) {
+                throw new ConfigException(
+                        "identity must specify either signing_key_path (software) or"
+                                + " signing.type: pkcs11 (HSM-backed)");
+            }
+            if (hasLegacyPath && hasPkcs11) {
+                throw new ConfigException(
+                        "identity cannot specify both signing_key_path and signing.type: pkcs11"
+                                + " — pick one");
+            }
+            if (hasSoftwareViaSigning && !hasLegacyPath) {
+                throw new ConfigException(
+                        "identity.signing.type=software requires identity.signing_key_path");
+            }
+            if (hasPkcs11) {
+                if (signing.pkcs11() == null) {
+                    throw new ConfigException(
+                            "identity.signing.type=pkcs11 requires the identity.signing.pkcs11"
+                                    + " block");
+                }
+                signing.pkcs11().validate();
+            }
+        }
+
+        /** Backwards-compatible constructor for callers that pre-date the {@code signing} stanza. */
+        public IdentityConfig(String instanceId, String signingKeyPath) {
+            this(instanceId, signingKeyPath, null);
+        }
+
+        /** {@code true} iff this identity uses PKCS#11 hardware-backed signing (D52). */
+        public boolean usesPkcs11() {
+            return signing != null && "pkcs11".equalsIgnoreCase(signing.type());
+        }
+
+        /** Effective PKCS#11 block, or {@code null} if software signing is in effect. */
+        public Pkcs11Block effectivePkcs11() {
+            return usesPkcs11() ? signing.pkcs11() : null;
+        }
+    }
+
+    /**
+     * Signing-mode discriminator (D52.2). {@code type: software} maps to the legacy {@code
+     * signing_key_path} path; {@code type: pkcs11} pulls the key handle from the HSM described in
+     * the {@code pkcs11} block.
+     */
+    public record SigningConfig(
+            @JsonProperty("type") String type, @JsonProperty("pkcs11") Pkcs11Block pkcs11) {}
+
+    /**
+     * PKCS#11 stanza (D52.2). All four fields are required when {@code signing.type: pkcs11}. The
+     * PIN is sourced from the env var named by {@code pin_env} so secrets never live in YAML.
+     */
+    public record Pkcs11Block(
+            @JsonProperty("library") String library,
+            @JsonProperty("slot") Integer slot,
+            @JsonProperty("pin_env") String pinEnv,
+            @JsonProperty("key_alias") String keyAlias) {
+
+        void validate() {
+            if (library == null || library.isBlank()) {
+                throw new ConfigException("identity.signing.pkcs11.library must be set");
+            }
+            if (slot == null || slot < 0) {
+                throw new ConfigException(
+                        "identity.signing.pkcs11.slot must be a non-negative integer");
+            }
+            if (pinEnv == null || pinEnv.isBlank()) {
+                throw new ConfigException(
+                        "identity.signing.pkcs11.pin_env must name an env var holding the PIN");
+            }
+            if (keyAlias == null || keyAlias.isBlank()) {
+                throw new ConfigException("identity.signing.pkcs11.key_alias must be set");
             }
         }
     }

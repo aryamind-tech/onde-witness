@@ -108,6 +108,48 @@ class IdentityLoaderTest {
                 .hasMessageContaining("does not exist");
     }
 
+    // ---- D52 / 09.16: PKCS#11 wiring tests ----------------------------------------------------
+
+    @Test
+    void pkcs11RejectsMissingLibrary() {
+        WitnessServerConfig.Pkcs11Block block =
+                new WitnessServerConfig.Pkcs11Block(
+                        "/this/path/does/not/exist/libpkcs11.so", 0, "HSM_PIN_TEST", "alias");
+        WitnessServerConfig.SigningConfig signing =
+                new WitnessServerConfig.SigningConfig("pkcs11", block);
+        WitnessServerConfig.IdentityConfig cfg =
+                new WitnessServerConfig.IdentityConfig("w-hsm", null, signing);
+
+        assertThatThrownBy(() -> IdentityLoader.load(cfg))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("does not exist");
+    }
+
+    @Test
+    void pkcs11RejectsUnsetPinEnvVar() {
+        // Use a temp file path that exists so we get past the library-existence check.
+        Path realFile = tempDir.resolve("fake-lib.so");
+        try {
+            Files.writeString(realFile, "not a real lib");
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        WitnessServerConfig.Pkcs11Block block =
+                new WitnessServerConfig.Pkcs11Block(
+                        realFile.toString(),
+                        0,
+                        "ONDE_TEST_DEFINITELY_UNSET_PIN_ENV_" + System.nanoTime(),
+                        "alias");
+        WitnessServerConfig.SigningConfig signing =
+                new WitnessServerConfig.SigningConfig("pkcs11", block);
+        WitnessServerConfig.IdentityConfig cfg =
+                new WitnessServerConfig.IdentityConfig("w-hsm", null, signing);
+
+        assertThatThrownBy(() -> IdentityLoader.load(cfg))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("pin_env");
+    }
+
     @Test
     void rejectsCorruptedDerBody() throws Exception {
         // Valid PEM markers, garbage base64 body — the EC KeyFactory should reject it.
