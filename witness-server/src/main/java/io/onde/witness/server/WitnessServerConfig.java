@@ -12,12 +12,9 @@ package io.onde.witness.server;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.onde.witness.core.RotationPolicy;
-import io.onde.witness.core.anchor.TimeAnchoringConfig;
-import io.onde.witness.core.anchor.TimeAnchoringConfig.TsaEndpoint;
 import io.onde.witness.core.resilience.ResilienceConfig;
 import io.onde.witness.core.resilience.ResilienceConfig.RetryPolicy;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -55,19 +52,15 @@ import java.util.Objects;
  * segment_rotation_utc_hour: 0
  * segment_max_bytes: 134217728
  *
- * # D50 — external time anchoring (RFC 3161). Optional; disabled when
- * # the stanza is absent. When enabled, the Witness emits an
- * # ExternalTimeAnchor lifecycle event onto the chain on every cadence
- * # tick.
- * time_anchoring:
- *   enabled: true
- *   tsa_endpoints:
- *     - url: "http://timestamp.digicert.com"
- *       identity: "DigiCert SHA-256 RSA4096 TSA"
- *     - url: "https://freetsa.org/tsr"
- *       identity: "FreeTSA"
- *   cadence: PT1H
- *   redundancy: 1
+ * # External time anchoring (D50, RFC 3161) is shipped only on the
+ * # Store-side path in v0.1.0 (D50.7 — DefaultStoreAnchorEmitter wired
+ * # by OndeNodeServer). The Witness output format (.owp) has no leaf-
+ * # level schema_hash field, so anchor leaves cannot be discovered by
+ * # the verifier from a witness file in v0.1.0. The Witness-side YAML
+ * # stanza, scheduler, and SPIs were removed in F-19 (prompt 09.07.6,
+ * # 2026-05-11) to avoid the "scaffolding declared but never wired"
+ * # anti-pattern. Re-introduction is scheduled with a witness OWP
+ * # format bump (post-MVP, customer-driven).
  * </pre>
  */
 public record WitnessServerConfig(
@@ -78,7 +71,6 @@ public record WitnessServerConfig(
         @JsonProperty("rotation") RotationConfig rotation,
         @JsonProperty("segment_rotation_utc_hour") Integer segmentRotationUtcHour,
         @JsonProperty("segment_max_bytes") Long segmentMaxBytes,
-        @JsonProperty("time_anchoring") TimeAnchoringSection timeAnchoring,
         @JsonProperty("resilience") ResilienceSection resilience) {
 
     /**
@@ -167,32 +159,6 @@ public record WitnessServerConfig(
     }
 
     /**
-     * Translate the YAML-side {@link TimeAnchoringSection} into the witness-core {@link
-     * TimeAnchoringConfig}. Returns {@link TimeAnchoringConfig#disabled()} when the YAML stanza is
-     * absent or {@code enabled: false} (D50.3 — anchoring is opt-in; default behaviour unchanged).
-     */
-    public TimeAnchoringConfig toTimeAnchoringConfig() {
-        if (timeAnchoring == null || !timeAnchoring.enabled()) {
-            return TimeAnchoringConfig.disabled();
-        }
-        List<TsaEndpoint> endpoints =
-                timeAnchoring.tsaEndpoints() == null
-                        ? List.of()
-                        : timeAnchoring.tsaEndpoints().stream()
-                                .map(e -> new TsaEndpoint(e.url(), e.identity()))
-                                .toList();
-        Duration cadence =
-                timeAnchoring.cadence() != null
-                        ? timeAnchoring.cadence()
-                        : TimeAnchoringConfig.DEFAULT_CADENCE;
-        int redundancy =
-                timeAnchoring.redundancy() != null
-                        ? timeAnchoring.redundancy()
-                        : TimeAnchoringConfig.DEFAULT_REDUNDANCY;
-        return new TimeAnchoringConfig(true, endpoints, cadence, redundancy);
-    }
-
-    /**
      * YAML stanza for {@code resilience} (D54, prompt 09.05). All fields optional; absence routes
      * to {@link ResilienceConfig#defaults()}.
      *
@@ -253,17 +219,6 @@ public record WitnessServerConfig(
             return new RetryPolicy(attempts, initial, max, timeout, mult);
         }
     }
-
-    /** YAML stanza for {@code time_anchoring}. All fields optional in YAML. */
-    public record TimeAnchoringSection(
-            @JsonProperty("enabled") boolean enabled,
-            @JsonProperty("tsa_endpoints") List<TsaEndpointSection> tsaEndpoints,
-            @JsonProperty("cadence") Duration cadence,
-            @JsonProperty("redundancy") Integer redundancy) {}
-
-    /** YAML stanza for one entry of {@code tsa_endpoints}. */
-    public record TsaEndpointSection(
-            @JsonProperty("url") String url, @JsonProperty("identity") String identity) {}
 
     /**
      * Witness identity stanza. Carries the instance id and exactly one signing-key descriptor —
