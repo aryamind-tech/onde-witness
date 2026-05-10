@@ -282,6 +282,29 @@ trigger, Witness would never produce an `.owp` file.
 
 When multiple bounds are set, **whichever fires first** triggers rotation.
 
+### `segment_rotation_utc_hour` and `segment_max_bytes` (top-level, D43)
+
+Two top-level fields that mirror the producer-side `OndeNodeServerConfig` knobs of the same
+name. They control segment rotation alignment between the Witness `.owp` files and the
+producer's segment files (D43, see `onde/docs/SPEC_DECISIONS.md` D43 for the cross-side
+alignment rationale). Both fields are optional; defaults match the producer side so configs
+that omit them stay aligned out of the box.
+
+```yaml
+segment_rotation_utc_hour: 0          # optional — UTC hour-of-day for daily segment rotation
+segment_max_bytes: 134217728          # optional — soft cap on segment size in bytes (128 MiB)
+```
+
+| Field                       | Type | Required | Default       | Notes |
+|-----------------------------|------|----------|---------------|-------|
+| `segment_rotation_utc_hour` | int  | no       | `0`           | Must be `0..23`. UTC hour-of-day at which a daily segment rotation is anchored. Mirrors the producer's `OndeNodeServerConfig.segmentRotationUtcHour`. Set to the same value the upstream producer uses. |
+| `segment_max_bytes`         | long | no       | `134217728` (128 MiB) | Must be `> 1048576` (1 MiB). Soft cap on segment size in bytes. Mirrors the producer's `OndeNodeServerConfig.segmentMaxBytes`. Set to the same value the upstream producer uses. |
+
+**Why expose these on the Witness side?** The Witness runs offline alignment checks against
+the producer's segment metadata; if the two sides disagree on rotation timing or size cap,
+alignment diagnostics surface false positives. Keeping the YAML knobs symmetric makes the
+matching trivial. See SPEC_DECISIONS.md D43 for the wider design.
+
 ## Environment variables
 
 The MVP exposes no Witness-side environment-variable override mechanism. All Witness
@@ -316,6 +339,8 @@ produces a fail-fast `ConfigException` with a specific message. Common errors:
 | `config.input.type must be set` | `input:` block missing or `type:` absent | Set `input.type: kafka` |
 | `config.output.type must be set` | `output:` block missing or `type:` absent | Set `output.type` to `filesystem` or `s3` |
 | `rotation must have at least one bound (interval, max_event_count, or max_size_mb)` | All three rotation fields are zero / absent | Set at least one rotation trigger |
+| `segment_rotation_utc_hour must be 0..23, got <n>` | `segment_rotation_utc_hour` outside the valid hour range | Set a value in `0..23` (UTC hour-of-day) |
+| `segment_max_bytes must be > 1048576 (1 MiB), got <n>` | `segment_max_bytes` is too small (or zero / negative) | Set `segment_max_bytes` to a value larger than 1 MiB; default is 128 MiB |
 | `bootstrapServers must not be empty` | Kafka `bootstrap_servers` is `[]` | Set at least one broker address |
 | `topics must not be empty` | Kafka `topics` is `[]` | Set at least one topic |
 | `filesystem output requires a non-empty 'path' field` | `output.path` missing | Set `output.path` to a writable directory |
@@ -451,6 +476,13 @@ operators do not waste time wiring them up.
 - **Generic `WITNESS_<SECTION>_<FIELD>` env-var override pattern.** Not implemented. For
   Kafka secrets, use Kafka's native `${ENV_VAR}` substitution syntax inside
   `input.security`; for AWS, use IAM or the standard AWS env vars.
+- **Witness-side `time_anchor` stanza (D50, RFC 3161).** External time anchoring ships on
+  the Store-side path only in v0.1.0 (`DefaultStoreAnchorEmitter` wired by
+  `OndeNodeServer`). The witness-side YAML stanza, scheduler, and SPIs were removed in F-19
+  (prompt 09.07.6, 2026-05-11) to avoid the "scaffolding declared but never wired" anti-
+  pattern — Witness `.owp` files do not carry a per-leaf `schema_hash`, so anchor leaves
+  cannot be discovered by the verifier from a witness file in v0.1.0. Re-introduction is
+  scheduled with a witness OWP format bump (post-MVP, customer-driven).
 
 When customer requests prove a deferred field is necessary, it lands in a future Witness
 release; until then the MVP scope stays disciplined.
