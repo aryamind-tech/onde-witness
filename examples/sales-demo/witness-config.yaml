@@ -4,6 +4,24 @@ identity:
   instance_id: demo-witness
   signing_key_path: /etc/onde-witness/witness.key
 
+  # D52 / 09.16 — opt into PKCS#11 hardware-backed signing by REPLACING the
+  # signing_key_path line above with a `signing.type: pkcs11` block:
+  #
+  # signing:
+  #   type: pkcs11
+  #   pkcs11:
+  #     library: /usr/lib/softhsm/libsofthsm2.so   # vendor PKCS#11 .so path
+  #     slot: 0
+  #     pin_env: HSM_PIN          # env var holding the user PIN — never inline
+  #     key_alias: onde-producer-key
+  #
+  # The two configurations are mutually exclusive: either signing_key_path
+  # (software default) OR signing.type: pkcs11 (HSM-backed). The Witness
+  # validates exactly-one-of at startup and refuses to launch with both set.
+  # Cloud HSM library paths: AWS CloudHSM = /usr/lib/libCloudHsmPkcs11.so,
+  # Google Cloud HSM = vendor plugin per GCP docs, Azure Dedicated HSM = vendor
+  # library per Azure docs. SoftHSM2 (above) is the dev/test path.
+
 log: payments
 
 input:

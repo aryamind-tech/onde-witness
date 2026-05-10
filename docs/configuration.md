@@ -64,11 +64,37 @@ identity:
 | Field                          | Type   | Required | Default | Notes |
 |--------------------------------|--------|----------|---------|-------|
 | `instance_id`                  | string | yes      | —       | Non-blank. Stamped into `.owp` headers; visible to `onde-verify`. Operationally distinct Witness instances must use distinct IDs. |
-| `signing_key_path`             | string | yes      | —       | Non-blank. Filesystem path readable by the server process. PEM-encoded EC private key (P-256 / `prime256v1`). **Must be unencrypted at MVP** — see the [planned](#planned-not-yet-implemented) section for the encrypted-key roadmap. |
+| `signing_key_path`             | string | conditional | —    | Non-blank when present. Filesystem path readable by the server process. PEM-encoded EC private key (P-256 / `prime256v1`). **Must be unencrypted at MVP** — see the [planned](#planned-not-yet-implemented) section for the encrypted-key roadmap. Required UNLESS the new `signing.type: pkcs11` block (D52) is supplied. |
+| `signing.type`                 | enum   | no       | (implicit `software`) | One of `software` or `pkcs11`. `software` is implied when only `signing_key_path` is set (legacy / default). `pkcs11` opts into hardware-backed signing (D52, see below). |
+| `signing.pkcs11.library`       | string | when `signing.type=pkcs11` | — | Absolute path to the vendor PKCS#11 shared library. Examples: `/usr/lib/softhsm/libsofthsm2.so` (SoftHSM2 dev), `/usr/lib/libCloudHsmPkcs11.so` (AWS CloudHSM), the GCP Cloud HSM plugin, the Azure Dedicated HSM vendor library. |
+| `signing.pkcs11.slot`          | int    | when `signing.type=pkcs11` | `0` | Numeric PKCS#11 slot id. Most cloud HSMs expose one slot per cluster; SoftHSM2 typically uses slot 0 after `softhsm2-util --init-token --free`. |
+| `signing.pkcs11.pin_env`       | string | when `signing.type=pkcs11` | — | Name of the env var holding the user PIN. The PIN is **never inline in YAML** — read from the named env var at startup so secrets don't leak via `cat /etc/onde/*.yml`. |
+| `signing.pkcs11.key_alias`     | string | when `signing.type=pkcs11` | — | `CKA_LABEL` of the private-key object on the token (typically created by `onde key gen --pkcs11 --alias=<name>`). |
 
 **Security note.** The signing key authenticates every event Witness emits. Treat
 `signing_key_path` like any production secret — readable only by the Witness UID, never
 checked into source control, mounted from a Kubernetes Secret / Vault / KMS in production.
+
+**Hardware-backed signing example (D52, prompt 09.16).** REPLACE the `signing_key_path`
+field with a `signing` block to opt into PKCS#11:
+
+```yaml
+identity:
+  instance_id: prod-witness-eu-1
+  signing:
+    type: pkcs11
+    pkcs11:
+      library: /usr/lib/softhsm/libsofthsm2.so   # SoftHSM2 dev path
+      slot: 0
+      pin_env: HSM_PIN
+      key_alias: onde-producer-key
+```
+
+The two configurations are mutually exclusive: at startup the Witness validates that
+exactly one of `signing_key_path` / `signing.type: pkcs11` is set and refuses to launch
+otherwise. See the dedicated setup guide at
+[`docs/pkcs11-setup.md`](pkcs11-setup.md) for SoftHSM2 (development) and AWS CloudHSM
+(production) walkthroughs.
 
 ### `log`
 
