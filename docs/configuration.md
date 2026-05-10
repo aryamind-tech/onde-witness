@@ -206,6 +206,59 @@ needed). (2) Standard AWS env vars `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
 the default credential chain. (3) Explicit `access_key` / `secret_key` in YAML — only when
 the deployment environment cannot supply credentials any other way.
 
+### `resilience`
+
+Resilience tuning for the Witness external dependencies — the input-source poll loop (Kafka,
+CDC) and the output writer (S3, filesystem). All fields are optional; an absent block routes to
+production-grade defaults. See SPEC_DECISIONS.md D54 for the rationale on the chosen patterns.
+
+```yaml
+resilience:
+  kafka_poll:
+    max_attempts: 10
+    initial_backoff_ms: 100
+    max_backoff_ms: 5000
+    attempt_timeout_ms: 30000
+    multiplier: 2.0
+  s3_write:
+    max_attempts: 5
+    initial_backoff_ms: 500
+    max_backoff_ms: 30000
+    attempt_timeout_ms: 60000
+    multiplier: 2.0
+```
+
+| Field                                        | Type   | Required | Default | Notes |
+|----------------------------------------------|--------|----------|---------|-------|
+| `kafka_poll.max_attempts`                    | int    | no       | `10`    | Inclusive upper bound on poll-loop restart attempts. Must be >= 1. |
+| `kafka_poll.initial_backoff_ms`              | long   | no       | `100`   | Backoff after the first failure. Must be > 0. |
+| `kafka_poll.max_backoff_ms`                  | long   | no       | `5000`  | Cap on exponential backoff growth. Must be >= `initial_backoff_ms`. |
+| `kafka_poll.attempt_timeout_ms`              | long   | no       | `30000` | Per-attempt time bound. Wall-clock total can exceed this across attempts. |
+| `kafka_poll.multiplier`                      | double | no       | `2.0`   | Exponential growth factor. Must be >= 1.0 (constant backoff is an anti-pattern — thundering-herd). |
+| `s3_write.max_attempts`                      | int    | no       | `5`     | Inclusive upper bound on write retry attempts. |
+| `s3_write.initial_backoff_ms`                | long   | no       | `500`   | Initial backoff for S3 transient failures. |
+| `s3_write.max_backoff_ms`                    | long   | no       | `30000` | Cap on backoff growth (30 s). |
+| `s3_write.attempt_timeout_ms`                | long   | no       | `60000` | Per-attempt time bound (60 s default — tuned for multipart uploads). |
+| `s3_write.multiplier`                        | double | no       | `2.0`   | Exponential growth factor. |
+
+**Retryable classification.** Witness retries network-shaped exceptions
+(`SocketException`, `InterruptedIOException`, `TimeoutException`, `ClosedChannelException`),
+HTTP 5xx and 429 responses, and AWS SDK exceptions whose simple class name ends in
+`RetryableException`. It does NOT retry `IllegalArgumentException`, `NullPointerException`, or
+HTTP 4xx (other than 429) — retrying these is amplification, not resilience.
+
+**Metrics.** The witness exports the following Micrometer counters; operators wire them through
+their preferred meter registry (Prometheus, OTel, CloudWatch):
+
+- `onde_witness_kafka_poll_retries_total`
+- `onde_witness_kafka_poll_failures_total`
+- `onde_witness_s3_write_retries_total`
+- `onde_witness_s3_write_failures_total`
+- `onde_witness_s3_write_timeouts_total`
+
+A rising retry rate signals network instability; a non-zero failure rate signals a sustained
+upstream outage that exhausted the retry budget.
+
 ### `rotation`
 
 Rotation policy — when Witness closes the in-progress `.owp` file and starts a new one.

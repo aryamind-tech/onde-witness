@@ -320,6 +320,37 @@ class WitnessConfigLoaderTest {
     }
 
     @Test
+    void resilienceBlockAbsentRoutesToDefaults() throws Exception {
+        Path file = writeYaml(FULL_YAML);
+        WitnessServerConfig config = new WitnessConfigLoader().load(file);
+        var resilience = config.toResilienceConfig();
+        assertThat(resilience.kafkaPoll().maxAttempts()).isEqualTo(10);
+        assertThat(resilience.s3Write().maxAttempts()).isEqualTo(5);
+    }
+
+    @Test
+    void resiliencePartialOverrideMergesWithDefaults() throws Exception {
+        Path file =
+                writeYaml(
+                        FULL_YAML
+                                + """
+                                resilience:
+                                  s3_write:
+                                    max_attempts: 7
+                                    attempt_timeout_ms: 90000
+                                """);
+        WitnessServerConfig config = new WitnessConfigLoader().load(file);
+        var s3 = config.toResilienceConfig().s3Write();
+        assertThat(s3.maxAttempts()).isEqualTo(7);
+        assertThat(s3.attemptTimeout()).isEqualTo(Duration.ofSeconds(90));
+        // Untouched fields keep their defaults.
+        assertThat(s3.initialBackoff()).isEqualTo(Duration.ofMillis(500));
+        // kafka_poll fully omitted — full defaults apply.
+        var kafka = config.toResilienceConfig().kafkaPoll();
+        assertThat(kafka.maxAttempts()).isEqualTo(10);
+    }
+
+    @Test
     void acceptsExplicitSoftwareTypeWithSigningKeyPath() throws Exception {
         Path file =
                 writeYaml(

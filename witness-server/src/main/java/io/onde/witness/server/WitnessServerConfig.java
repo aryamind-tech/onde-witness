@@ -14,6 +14,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import io.onde.witness.core.RotationPolicy;
 import io.onde.witness.core.anchor.TimeAnchoringConfig;
 import io.onde.witness.core.anchor.TimeAnchoringConfig.TsaEndpoint;
+import io.onde.witness.core.resilience.ResilienceConfig;
+import io.onde.witness.core.resilience.ResilienceConfig.RetryPolicy;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -76,7 +78,8 @@ public record WitnessServerConfig(
         @JsonProperty("rotation") RotationConfig rotation,
         @JsonProperty("segment_rotation_utc_hour") Integer segmentRotationUtcHour,
         @JsonProperty("segment_max_bytes") Long segmentMaxBytes,
-        @JsonProperty("time_anchoring") TimeAnchoringSection timeAnchoring) {
+        @JsonProperty("time_anchoring") TimeAnchoringSection timeAnchoring,
+        @JsonProperty("resilience") ResilienceSection resilience) {
 
     /**
      * Defaults mirror {@code OndeNodeServerConfig.DEFAULT_SEGMENT_ROTATION_UTC_HOUR} and {@code
@@ -151,6 +154,19 @@ public record WitnessServerConfig(
     }
 
     /**
+     * Translate the YAML-side {@link ResilienceSection} into the witness-core {@link
+     * ResilienceConfig}. Returns {@link ResilienceConfig#defaults()} when the YAML stanza is absent
+     * or any sub-block is omitted (D54, prompt 09.05 — defaults are sensible for production;
+     * advanced operators tune via the {@code resilience:} block).
+     */
+    public ResilienceConfig toResilienceConfig() {
+        if (resilience == null) {
+            return ResilienceConfig.defaults();
+        }
+        return new ResilienceConfig(resilience.toKafkaPollPolicy(), resilience.toS3WritePolicy());
+    }
+
+    /**
      * Translate the YAML-side {@link TimeAnchoringSection} into the witness-core {@link
      * TimeAnchoringConfig}. Returns {@link TimeAnchoringConfig#disabled()} when the YAML stanza is
      * absent or {@code enabled: false} (D50.3 — anchoring is opt-in; default behaviour unchanged).
@@ -174,6 +190,68 @@ public record WitnessServerConfig(
                         ? timeAnchoring.redundancy()
                         : TimeAnchoringConfig.DEFAULT_REDUNDANCY;
         return new TimeAnchoringConfig(true, endpoints, cadence, redundancy);
+    }
+
+    /**
+     * YAML stanza for {@code resilience} (D54, prompt 09.05). All fields optional; absence routes
+     * to {@link ResilienceConfig#defaults()}.
+     *
+     * <p>Example:
+     *
+     * <pre>
+     * resilience:
+     *   kafka_poll:
+     *     max_attempts: 10
+     *     initial_backoff_ms: 100
+     *     max_backoff_ms: 5000
+     *     attempt_timeout_ms: 30000
+     *   s3_write:
+     *     max_attempts: 5
+     *     initial_backoff_ms: 500
+     *     max_backoff_ms: 30000
+     *     attempt_timeout_ms: 60000
+     * </pre>
+     */
+    public record ResilienceSection(
+            @JsonProperty("kafka_poll") RetrySection kafkaPoll,
+            @JsonProperty("s3_write") RetrySection s3Write) {
+
+        RetryPolicy toKafkaPollPolicy() {
+            return kafkaPoll == null
+                    ? ResilienceConfig.defaultKafkaPoll()
+                    : kafkaPoll.merge(ResilienceConfig.defaultKafkaPoll());
+        }
+
+        RetryPolicy toS3WritePolicy() {
+            return s3Write == null
+                    ? ResilienceConfig.defaultS3Write()
+                    : s3Write.merge(ResilienceConfig.defaultS3Write());
+        }
+    }
+
+    /** Per-dependency retry knobs in YAML form. Any field omitted falls back to the default. */
+    public record RetrySection(
+            @JsonProperty("max_attempts") Integer maxAttempts,
+            @JsonProperty("initial_backoff_ms") Long initialBackoffMs,
+            @JsonProperty("max_backoff_ms") Long maxBackoffMs,
+            @JsonProperty("attempt_timeout_ms") Long attemptTimeoutMs,
+            @JsonProperty("multiplier") Double multiplier) {
+
+        RetryPolicy merge(RetryPolicy fallback) {
+            int attempts = maxAttempts != null ? maxAttempts : fallback.maxAttempts();
+            Duration initial =
+                    initialBackoffMs != null
+                            ? Duration.ofMillis(initialBackoffMs)
+                            : fallback.initialBackoff();
+            Duration max =
+                    maxBackoffMs != null ? Duration.ofMillis(maxBackoffMs) : fallback.maxBackoff();
+            Duration timeout =
+                    attemptTimeoutMs != null
+                            ? Duration.ofMillis(attemptTimeoutMs)
+                            : fallback.attemptTimeout();
+            double mult = multiplier != null ? multiplier : fallback.multiplier();
+            return new RetryPolicy(attempts, initial, max, timeout, mult);
+        }
     }
 
     /** YAML stanza for {@code time_anchoring}. All fields optional in YAML. */
@@ -240,7 +318,9 @@ public record WitnessServerConfig(
             }
         }
 
-        /** Backwards-compatible constructor for callers that pre-date the {@code signing} stanza. */
+        /**
+         * Backwards-compatible constructor for callers that pre-date the {@code signing} stanza.
+         */
         public IdentityConfig(String instanceId, String signingKeyPath) {
             this(instanceId, signingKeyPath, null);
         }

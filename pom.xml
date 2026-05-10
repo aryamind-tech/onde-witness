@@ -64,6 +64,17 @@
         <aws-sdk.version>2.30.6</aws-sdk.version>
         <picocli.version>4.7.6</picocli.version>
         <junit.version>5.11.3</junit.version>
+        <!-- Resilience4j: retry + time-limiter for the witness Kafka poll
+             and S3 write paths (D54, prompt 09.05 Witness-narrowed). -->
+        <resilience4j.version>2.2.0</resilience4j.version>
+        <!-- Micrometer-core: metric registry abstraction; runtime backend
+             (Prometheus, OTel, etc.) is supplied by the deployer. The
+             witness wires a `SimpleMeterRegistry` by default and exposes
+             a hook for operator-supplied registries. -->
+        <micrometer.version>1.13.6</micrometer.version>
+        <!-- Mockito: unit tests for the resilience decorators (mock S3
+             client + mock ProofWriter / EventSource). -->
+        <mockito.version>5.14.2</mockito.version>
 
         <!-- Integration tests are tagged @Tag("integration") and skipped by
              default. Override via -Dtests.excludedGroups= (empty) on a
@@ -114,6 +125,35 @@
                 <groupId>org.junit.jupiter</groupId>
                 <artifactId>junit-jupiter</artifactId>
                 <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+
+            <!-- Resilience4j BOM keeps the retry / time-limiter / micrometer
+                 modules on a coherent version line (D54, 09.05). -->
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-bom</artifactId>
+                <version>${resilience4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-core</artifactId>
+                <version>${micrometer.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.mockito</groupId>
+                <artifactId>mockito-core</artifactId>
+                <version>${mockito.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.mockito</groupId>
+                <artifactId>mockito-junit-jupiter</artifactId>
+                <version>${mockito.version}</version>
                 <scope>test</scope>
             </dependency>
         </dependencies>

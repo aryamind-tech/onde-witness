@@ -10,6 +10,7 @@
  */
 package io.onde.witness.server;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.onde.witness.core.EventSource;
 import io.onde.witness.core.EventSourceFactory;
 import io.onde.witness.core.OffsetCommittable;
@@ -19,6 +20,11 @@ import io.onde.witness.core.ProofWriter;
 import io.onde.witness.core.ProofWriterFactory;
 import io.onde.witness.core.SourceConfig;
 import io.onde.witness.core.WitnessIdentity;
+import io.onde.witness.core.resilience.MicrometerWitnessMetrics;
+import io.onde.witness.core.resilience.ResilienceConfig;
+import io.onde.witness.core.resilience.ResilientEventSource;
+import io.onde.witness.core.resilience.ResilientProofWriter;
+import io.onde.witness.core.resilience.WitnessMetrics;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -92,8 +98,22 @@ public final class WitnessServerApplication {
         SourceConfig sourceConfig = inputFactory.parseConfig(config.input());
         OutputConfig outputConfig = outputFactory.parseConfig(config.output());
 
-        try (EventSource source = inputFactory.create(sourceConfig);
-                ProofWriter writer = outputFactory.create(outputConfig)) {
+        // D54 / 09.05 — wrap the SPI-resolved source and writer in the
+        // resilience decorators. Defaults (defined in ResilienceConfig) are
+        // production-grade; advanced operators tune via the YAML
+        // `resilience:` block.
+        ResilienceConfig resilience = config.toResilienceConfig();
+        WitnessMetrics metrics = new MicrometerWitnessMetrics(new SimpleMeterRegistry());
+        try (EventSource source =
+                        new ResilientEventSource(
+                                () -> inputFactory.create(sourceConfig),
+                                resilience.kafkaPoll(),
+                                metrics);
+                ProofWriter writer =
+                        new ResilientProofWriter(
+                                outputFactory.create(outputConfig),
+                                resilience.s3Write(),
+                                metrics)) {
             ProofPipeline pipeline =
                     new ProofPipeline(
                             identity,

@@ -87,7 +87,8 @@ class IdentityLoaderPkcs11SoftHsmTest {
 
         // Wire the env var holding the PIN.
         String pinVarName = "ONDE_PKCS11_PIN_TEST";
-        // We can't truly setenv from Java, so use System property as an indirection — IdentityLoader
+        // We can't truly setenv from Java, so use System property as an indirection —
+        // IdentityLoader
         // reads via System.getenv only, so we route a custom resolver. For the integration test
         // path, set via ProcessBuilder if needed in a future refactor; for now we re-read via a
         // simulated env block through a forked process is too heavy. Skip when env var unset.
