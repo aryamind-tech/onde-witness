@@ -1,9 +1,13 @@
 # Onde Witness
 
-Generate cryptographically verifiable proofs from your Kafka streams. Drop Witness next to
-your existing event infrastructure; it produces `.owp` proof files anyone can verify with
-the open-source [Onde Verify](https://github.com/aryamind-tech/onde-verify) — no trust in
-Aryamind required.
+Generate cryptographically defensible, tamper-evident proofs from your Kafka streams. Drop
+Witness next to your existing event infrastructure; it produces `.owp` proof files anyone
+can verify with the open-source [Onde Verify](https://github.com/aryamind-tech/onde-verify)
+— no trust in Aryamind required.
+
+When something goes wrong — a disputed transaction, a regulator request, a litigation hold,
+an insurance claim — Witness gives you a forensic-grade artefact that proves what your event
+records actually said at the time, byte for byte.
 
 ## Try the 60-second demo
 
@@ -92,6 +96,25 @@ is runtime config.
 Operators deploying Witness should read [`docs/configuration.md`](docs/configuration.md) — a
 complete reference for every YAML field accepted by the Witness server, with three runnable
 example configs (local dev / production EU / sales demo).
+
+### External time anchoring is default-enabled
+
+Per F-17 closure (D50.7-D50.12), Witness enables external RFC 3161 time anchoring by default
+on first start, using bundled FreeTSA + DigiCert TSAs as defaults. On startup operators see
+a stderr notice:
+
+```
+[onde-witness] External time anchoring ENABLED with bundled defaults (FreeTSA, DigiCert).
+[onde-witness] PRODUCTION DEPLOYMENTS: configure your contracted TSA via
+[onde-witness]   timeAnchoring.tsaUrl in witness.yaml before going live.
+```
+
+This default ensures every `.owp` produced is anchored to an independent TSA from the moment
+Witness starts. Production customers MUST configure their contracted TSA via
+`timeAnchoring.tsaUrl` before going live — the bundled defaults are best-effort placeholders,
+not service-level commitments. See `timeAnchoring.*` in
+[`docs/configuration.md`](docs/configuration.md) and the TSA-selection guidance in
+the operations playbook §10.4.
 
 ## Pilots
 
