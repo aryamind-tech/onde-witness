@@ -43,9 +43,9 @@ import java.util.Objects;
  * that names the support contact ({@value #SUPPORT_CONTACT}).
  *
  * <p>The verification public key is bundled in {@code witness-server} resources at {@value
- * #DEFAULT_PUBLIC_KEY_RESOURCE}. The placeholder PEM that ships with the source tree is replaced
- * by the operator at image-build time with the production Aryamind license-issuance public key
- * (see {@code docs/customer-onboarding/image-access.md}).
+ * #DEFAULT_PUBLIC_KEY_RESOURCE}. As of Stage B §7 the bundled file is the production Aryamind
+ * license-issuance public key (RSA-4096); see {@code src/main/resources/license/README.txt}
+ * for the SHA-256 fingerprint and the rotation procedure.
  */
 public final class LicenseVerifier {
 

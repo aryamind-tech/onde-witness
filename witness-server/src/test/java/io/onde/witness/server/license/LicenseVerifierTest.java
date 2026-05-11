@@ -11,6 +11,7 @@
 package io.onde.witness.server.license;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nimbusds.jose.JWSAlgorithm;
@@ -32,10 +33,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * Unit tests for {@link LicenseVerifier} (07.02 Phase 4). Generates a fresh RSA keypair per test
- * class so the placeholder PEM bundled in {@code src/main/resources/license/} is never exercised
- * here — that file is replaced at production-image-build time with the real Aryamind license-
- * issuance public key (operator manual action).
+ * Unit tests for {@link LicenseVerifier} (07.02 Phase 4). The JWT roundtrip tests generate a
+ * fresh RSA keypair per test class so unit-test correctness is not coupled to the bundled
+ * license-public-key.pem (which rotates on operator key rotation). The bundled production PEM
+ * is exercised separately by {@link #bundledPublicKeyParsesCleanly()} as a shape smoke test.
  */
 class LicenseVerifierTest {
 
@@ -93,6 +94,17 @@ class LicenseVerifierTest {
                 .isInstanceOf(LicenseVerificationException.class)
                 .hasMessageContaining("expired")
                 .hasMessageContaining(LicenseVerifier.SUPPORT_CONTACT);
+    }
+
+    @Test
+    void bundledPublicKeyParsesCleanly() {
+        // Smoke test: the bundled license-public-key.pem in src/main/resources/license/ is the
+        // real Aryamind license-issuance public key (RSA-4096). This guards against accidental
+        // corruption of the PEM (truncation, encoding drift, wrong key type) during git ops or
+        // future merges. Verification correctness against a real-private-key-signed JWT is out
+        // of scope here — the private key never reaches this repo. The JWT roundtrip tests
+        // above cover the verifier mechanics with an ephemeral keypair.
+        assertThatNoException().isThrownBy(LicenseVerifier::fromBundledKey);
     }
 
     @Test
