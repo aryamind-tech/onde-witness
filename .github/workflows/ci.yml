@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  # Required so dependency resolution against
+  # maven.pkg.github.com/aryamind-tech/* succeeds via GITHUB_TOKEN.
+  packages: read
+
 jobs:
   build:
     strategy:
@@ -19,23 +25,13 @@ jobs:
     steps:
       - name: Checkout onde-witness
         uses: actions/checkout@v4
-        with:
-          path: onde-witness
 
-      # onde-witness depends on io.onde:onde-protocol, io.onde:onde-verify,
-      # and an io.onde.adapters:adapters-* artifact selected by the active
-      # Maven profile. None of these are published to a public Maven
-      # repository yet; CI clones them as siblings and `mvn install`s.
-      - name: Checkout onde-protocol
-        uses: actions/checkout@v4
-        with:
-          repository: aryamind-tech/onde-protocol
-          path: onde-protocol
-      - name: Checkout onde-verify
-        uses: actions/checkout@v4
-        with:
-          repository: aryamind-tech/onde-verify
-          path: onde-verify
+      # onde-witness depends on ma.aryamind.onde:onde-protocol,
+      # ma.aryamind.onde:onde-verify, and an io.onde.adapters:adapters-*
+      # artifact selected by the active Maven profile. The first two now
+      # resolve from GitHub Packages via the <repositories> entry in
+      # pom.xml. onde-adapters is still bootstrapped via sibling clone
+      # until it lands its own snapshot-publish (LAUNCH.01 follow-up).
       - name: Checkout onde-adapters
         uses: actions/checkout@v4
         with:
@@ -48,19 +44,26 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          # Bind GITHUB_ACTOR / GITHUB_TOKEN against the github-packages
+          # server-id used by the <repositories> entry in pom.xml.
+          server-id: github-packages
+          server-username: GITHUB_ACTOR
+          server-password: GITHUB_TOKEN
 
-      - name: Install foundational deps locally
+      - name: Install onde-adapters locally
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          for repo in onde-protocol onde-verify onde-adapters; do
-            (cd $repo && mvn -B -ntp -DskipTests install)
-          done
+          (cd onde-adapters && mvn -B -ntp -DskipTests install)
 
       - name: Build & test onde-witness with profile
-        working-directory: onde-witness
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mvn -B -ntp -P ${{ matrix.flavor }} clean verify
 
       - name: Build Docker image
-        working-directory: onde-witness
         run: |
           docker build \
             --build-arg ADAPTER_FLAVOR=${{ matrix.flavor }} \

@@ -42,8 +42,11 @@ on:
 
 permissions:
   contents: read
-  # `packages: write` is needed iff push_to_ghcr is true; left at the
-  # workflow level so the optional step's reviewer can audit the surface.
+  # `packages: read` lets the build pull onde-protocol / onde-verify /
+  # onde-sdk-java snapshots from maven.pkg.github.com via GITHUB_TOKEN.
+  # `packages: write` is also needed iff push_to_ghcr is true; both are
+  # left at the workflow level so the optional GHCR step's reviewer can
+  # audit the surface.
   packages: write
   id-token: write
 
@@ -78,16 +81,10 @@ jobs:
         with:
           path: onde-witness
 
-      - name: Checkout onde-protocol
-        uses: actions/checkout@v4
-        with:
-          repository: aryamind-tech/onde-protocol
-          path: onde-protocol
-      - name: Checkout onde-verify
-        uses: actions/checkout@v4
-        with:
-          repository: aryamind-tech/onde-verify
-          path: onde-verify
+      # onde-protocol / onde-verify now resolve from GitHub Packages via
+      # the <repositories> entry in pom.xml. onde-adapters is still
+      # bootstrapped via sibling clone until it lands its own snapshot-
+      # publish (LAUNCH.01 follow-up).
       - name: Checkout onde-adapters
         uses: actions/checkout@v4
         with:
@@ -100,15 +97,22 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          server-id: github-packages
+          server-username: GITHUB_ACTOR
+          server-password: GITHUB_TOKEN
 
-      - name: Install foundational deps locally
+      - name: Install onde-adapters locally
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          for repo in onde-protocol onde-verify onde-adapters; do
-            (cd "$repo" && mvn -B -ntp -DskipTests install)
-          done
+          (cd onde-adapters && mvn -B -ntp -DskipTests install)
 
       - name: Build Witness JAR (skip tests; CI workflow gates tests)
         working-directory: onde-witness
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mvn -B -ntp -P ${{ steps.flavor.outputs.flavor }} -DskipTests package
 
       - name: Set up Docker Buildx
