@@ -44,24 +44,30 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          # Bind GITHUB_ACTOR / GITHUB_TOKEN against the github-packages
-          # server-id used by the <repositories> entry in pom.xml.
-          server-id: github-packages
-          server-username: GITHUB_ACTOR
-          server-password: GITHUB_TOKEN
+          # No server-id: repo-committed settings.xml provides one <server>
+          # per pom <repositories> id. Auth via GITHUB_TOKEN_READ env var
+          # bound to ONDE_PACKAGES_PAT (org-wide read scope).
 
       - name: Install onde-adapters locally
         env:
           GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # onde-adapters itself has no GitHub Packages <repositories> in
+          # its pom (it builds in isolation from sibling clones), so it
+          # only consults transitive resolvers, but we still pass the PAT
+          # in case its pom adds one later.
+          GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
+          GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
         run: |
           (cd onde-adapters && mvn -B -ntp -DskipTests install)
 
       - name: Build & test onde-witness with profile
         env:
           GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mvn -B -ntp -P ${{ matrix.flavor }} clean verify
+          # Cross-repo dep resolution (onde-protocol / onde-verify /
+          # onde-sdk-java) needs org-wide read access via PAT.
+          GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
+          GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
+        run: mvn -B -ntp -s settings.xml -P ${{ matrix.flavor }} clean verify
 
       - name: Build Docker image
         run: |

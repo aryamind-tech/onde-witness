@@ -97,14 +97,14 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          server-id: github-packages
-          server-username: GITHUB_ACTOR
-          server-password: GITHUB_TOKEN
+          # No server-id: repo-committed settings.xml provides per-id
+          # <server> entries (github-onde-protocol/verify/sdk-java).
 
       - name: Install onde-adapters locally
         env:
           GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
+          GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
         run: |
           (cd onde-adapters && mvn -B -ntp -DskipTests install)
 
@@ -112,8 +112,11 @@ jobs:
         working-directory: onde-witness
         env:
           GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mvn -B -ntp -P ${{ steps.flavor.outputs.flavor }} -DskipTests package
+          # Cross-repo dep resolution (onde-protocol/verify/sdk-java) needs
+          # org-wide read access; secrets.GITHUB_TOKEN only grants own-repo.
+          GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
+          GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
+        run: mvn -B -ntp -s settings.xml -P ${{ steps.flavor.outputs.flavor }} -DskipTests package
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
