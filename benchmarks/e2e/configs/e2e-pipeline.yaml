@@ -1,0 +1,43 @@
+# Full pipeline benchmark: event published to Kafka → event in
+# verified .owp file. Exercises the producer → Witness → verify path
+# end-to-end.
+
+name: e2e-pipeline
+category: e2e
+description: |
+  Generate 100K events at 1K events/sec into Kafka. Wait for Witness
+  to write all .owp files containing those events. Verify each .owp
+  file. Measure end-to-end latency from publish to verified.
+
+setup:
+  kafka_brokers: 1                    # smaller than the witness-only
+                                      # bench — stresses pipeline, not
+                                      # broker scale
+  witness_instances: 1
+  verify_image: ghcr.io/aryamind-tech/onde-verify:0.1.0-SNAPSHOT
+  witness_image: ghcr.io/aryamind-tech/onde-witness-server:0.1.0-SNAPSHOT
+  loadgen_image: ghcr.io/aryamind-tech/onde-loadgen:0.1.0-SNAPSHOT
+  workload:
+    event_count: 100000
+    rate_per_second: 1000
+    payload_size_bytes: 1024
+
+measurement:
+  metrics:
+    - end_to_end_latency_p50_ms
+    - end_to_end_latency_p95_ms
+    - end_to_end_latency_p99_ms
+    - throughput_events_per_second
+    - owp_count
+    - total_bytes
+    - verify_failures
+
+acceptance:
+  total_duration_seconds_max: 300     # 100K @ 1K/s = ~100s ingest;
+                                      # full e2e budget 5 min
+  end_to_end_latency_p99_ms_max: 10000
+  verify_failures_max: 0
+
+output:
+  results_dir: benchmarks/e2e/results
+  envelope_schema: ../../schema.json

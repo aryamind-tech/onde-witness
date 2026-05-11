@@ -1,0 +1,48 @@
+# Witness throughput component benchmark.
+#
+# Operator-run only. Driver: benchmarks/scripts/witness-throughput.sh
+# which provisions a 3-broker Kafka cluster + 1 Witness instance via
+# benchmarks/docker/docker-compose.witness.yml, pre-loads the topic,
+# resets consumer offset, and measures sustained ingest.
+
+name: witness-throughput
+category: component
+description: |
+  Sustained Witness throughput consuming 1 KB events from Kafka and
+  emitting .owp files. Measures end-to-end latency from "event in
+  Kafka" to "event in .owp" alongside ingest rate.
+
+setup:
+  kafka_brokers: 3
+  kafka_topic: onde-bench
+  kafka_partitions: 10
+  kafka_replication_factor: 3
+  witness_instances: 1
+  witness_image: ghcr.io/aryamind-tech/onde-witness-server:0.1.0-SNAPSHOT
+  preload:
+    event_count: 10000000
+    payload_size_bytes: 1024
+  reset_offset: earliest
+
+measurement:
+  warmup_seconds: 60
+  duration_seconds: 60
+  metrics:
+    - events_consumed_per_second
+    - owp_files_written_per_second
+    - end_to_end_latency_p50_ms
+    - end_to_end_latency_p95_ms
+    - end_to_end_latency_p99_ms
+    - cpu_percent
+    - memory_mb
+    - errors
+
+acceptance:
+  events_consumed_per_second_min: 10000
+  end_to_end_latency_p99_ms_max: 5000
+  cpu_percent_max: 70
+  errors_max: 0
+
+output:
+  results_dir: benchmarks/results
+  envelope_schema: ../schema.json

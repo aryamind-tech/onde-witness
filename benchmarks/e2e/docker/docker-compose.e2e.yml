@@ -1,0 +1,81 @@
+# End-to-end pipeline stack:
+#   Kafka (single broker, KRaft) → Witness → .owp directory → verify
+#
+# Operator-run via benchmarks/e2e/scripts/e2e-pipeline.sh.
+
+services:
+  kafka:
+    image: bitnami/kafka:3.7
+    container_name: e2e-kafka
+    environment:
+      - KAFKA_CFG_NODE_ID=1
+      - KAFKA_CFG_PROCESS_ROLES=controller,broker
+      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://e2e-kafka:9092
+      - KAFKA_CFG_CONTROLLER_QUORUM_VOTERS=1@e2e-kafka:9093
+      - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_CFG_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics.sh --bootstrap-server e2e-kafka:9092 --list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  witness:
+    image: ${WITNESS_IMAGE:-ghcr.io/aryamind-tech/onde-witness-server:0.1.0-SNAPSHOT}
+    container_name: e2e-witness
+    depends_on:
+      kafka: { condition: service_healthy }
+    environment:
+      - ONDE_WITNESS_KAFKA_BROKERS=e2e-kafka:9092
+      - ONDE_WITNESS_TOPIC=${KAFKA_TOPIC:-onde-e2e}
+      - ONDE_WITNESS_GROUP_ID=witness-e2e
+      - ONDE_WITNESS_OFFSET_RESET=earliest
+      - ONDE_WITNESS_OWP_DIR=/var/lib/owp
+      - JAVA_OPTS=-Xms1g -Xmx1g
+    volumes:
+      - ${OWP_DIR:-./owp}:/var/lib/owp
+    ports:
+      - "9096:9090"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9090/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  loadgen:
+    image: ${LOADGEN_IMAGE:-ghcr.io/aryamind-tech/onde-loadgen:0.1.0-SNAPSHOT}
+    container_name: e2e-loadgen
+    depends_on:
+      kafka: { condition: service_healthy }
+      witness: { condition: service_healthy }
+    environment:
+      - LOADGEN_MODE=kafka-stream
+      - LOADGEN_BROKERS=e2e-kafka:9092
+      - LOADGEN_TOPIC=${KAFKA_TOPIC:-onde-e2e}
+      - LOADGEN_EVENT_COUNT=${LOADGEN_EVENT_COUNT:-100000}
+      - LOADGEN_RATE_PER_SECOND=${LOADGEN_RATE_PER_SECOND:-1000}
+      - LOADGEN_PAYLOAD_SIZE=${LOADGEN_PAYLOAD_SIZE:-1024}
+      - LOADGEN_RECORD_TIMESTAMPS=/results/produced.tsv
+    volumes:
+      - ${RESULTS_DIR:-./results}:/results
+    restart: "no"
+
+  verify:
+    image: ${VERIFY_IMAGE:-ghcr.io/aryamind-tech/onde-verify:0.1.0-SNAPSHOT}
+    container_name: e2e-verify
+    profiles: ["verify"]
+    volumes:
+      - ${OWP_DIR:-./owp}:/owp:ro
+      - ${RESULTS_DIR:-./results}:/results
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        failures=0
+        count=0
+        for f in /owp/*.owp; do
+            count=$$((count + 1))
+            onde verify "$$f" || failures=$$((failures + 1))
+        done
+        echo "{\"verified\":$$count,\"failures\":$$failures}" >/results/verify.json
