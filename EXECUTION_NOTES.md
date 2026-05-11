@@ -1,3 +1,135 @@
+# Execution notes
+
+This file aggregates the per-prompt execution context for onde-witness.
+Latest prompt at the top.
+
+---
+
+## Prompt 07.02 — Witness private direct delivery (CODE/DOCS only)
+
+Date: 2026-05-09
+Tier plan reference: "07.02 — Witness private direct delivery".
+
+### Scope as executed
+
+Code, configuration, workflow YAML, and documentation only. All
+operator-driven infrastructure work (S3 bucket setup, GHCR private
+org / per-customer team provisioning, real GPG key generation,
+production license signing) is **deferred to operator manual actions**
+listed below. The placeholder license-verification public key bundled
+in `witness-server/src/main/resources/license/license-public-key.pem`
+is a freshly-generated 2048-bit RSA key used solely so the source tree
+parses; it MUST be replaced before any production image build.
+
+### Phases delivered
+
+| Phase | Scope | Status |
+|-------|-------|--------|
+| 1 — Private build pipeline | `.github/workflows/build-witness.yml` | Done |
+| 2 — Customer delivery infra | Documented as operator manual actions | **Skipped (manual)** |
+| 3 — Onboarding procedure | `docs/customer-onboarding/image-access.md` | Done |
+| 4 — License-key infrastructure | `LicenseKey`, `LicenseVerifier`, wired to `WitnessServerApplication` | Done |
+| 5 — Telemetry (opt-in) | `TelemetryReporter`, `TelemetrySnapshot`, YAML stanza, default-disabled | Done |
+| 6 — S3 release artifact storage | Documented as operator manual action | **Skipped (manual)** |
+
+### Operator manual actions (must be performed before production cutover)
+
+These are intentionally NOT scripted in code or workflow YAML. They
+require a human with the right secrets-manager / cloud-console / GitHub
+org access:
+
+1. **Replace the placeholder license-verification public key.**
+   - Source path: `witness-server/src/main/resources/license/license-public-key.pem`
+   - Production key location: 1Password vault "Onde Release Keys",
+     item "license-issuance / public" (TBD; create at first issuance).
+   - Verification: re-build the image; `cosign verify` should still pass.
+2. **Generate the Aryamind license-issuance keypair (RSA 2048).**
+   - Private key stays in 1Password / Aryamind secret manager. Never
+     committed, never in CI.
+   - Public key copied to (1) above.
+   - Drives the off-image `aryamind-license-issuer` tool that signs
+     per-customer JWTs (build of that tool is a separate prompt).
+3. **Generate the Aryamind release GPG key (Channel B archive signing).**
+   - Stored in 1Password "Onde Release Keys", item "release / gpg".
+   - Public block published at `https://onde.io/keys/release.gpg`.
+   - Used to sign the `onde-witness-<ver>.tar` archive before pre-signed-
+     URL distribution.
+4. **Generate the Aryamind cosign keypair (image-signing).**
+   - Bind `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as repository
+     secrets in `aryamind-tech/onde-witness` Settings → Secrets.
+   - Public key published at `https://onde.io/keys/cosign.pub`.
+5. **Provision the Aryamind release S3 bucket.**
+   - Bucket: `s3://aryamind-onde-releases/` (or per ops convention).
+   - Object layout: `releases/witness/<version>-<flavor>/...`
+   - Server-side encryption (SSE-KMS), versioning enabled, access
+     restricted to Aryamind delivery role + pre-signed URL generation.
+   - Retention: indefinite (audit-clause requirement).
+6. **Provision the private GHCR org and per-customer team.**
+   - Org: `aryamind-private` (rename to operator preference).
+   - Per-customer team: `customer-<opaque-id>` with read-only on
+     `onde-witness` package, restricted to the licensed version line.
+   - Bind `GHCR_PAT` as a repository secret if the workflow's
+     `push_to_ghcr` flag is to be flipped on.
+7. **Stand up the telemetry endpoint.**
+   - Default URL: `https://telemetry.aryamind.ma/v1/witness`.
+   - Accepts JSON POST with the `TelemetrySnapshot` shape (see
+     `witness-server/src/main/java/io/onde/witness/server/telemetry/TelemetrySnapshot.java`).
+   - Until the endpoint exists the telemetry path is wire-tested but
+     never invoked outbound (default-disabled).
+
+### Files added / modified
+
+- Added: `.github/workflows/build-witness.yml`
+- Added: `docs/customer-onboarding/image-access.md`
+- Added: `witness-server/src/main/java/io/onde/witness/server/license/LicenseKey.java`
+- Added: `witness-server/src/main/java/io/onde/witness/server/license/LicenseVerifier.java`
+- Added: `witness-server/src/main/java/io/onde/witness/server/license/LicenseVerificationException.java`
+- Added: `witness-server/src/main/java/io/onde/witness/server/telemetry/TelemetrySnapshot.java`
+- Added: `witness-server/src/main/java/io/onde/witness/server/telemetry/TelemetryReporter.java`
+- Added: `witness-server/src/main/resources/license/license-public-key.pem` (placeholder)
+- Added: `witness-server/src/main/resources/license/README.txt`
+- Added: `witness-server/src/test/java/io/onde/witness/server/license/LicenseVerifierTest.java`
+- Added: `witness-server/src/test/java/io/onde/witness/server/telemetry/TelemetryReporterTest.java`
+- Modified: `pom.xml` — `nimbus-jose-jwt` 9.41.2 in `<dependencyManagement>`.
+- Modified: `witness-server/pom.xml` — `nimbus-jose-jwt` runtime + `mockito-core` test scope.
+- Modified: `witness-server/src/main/java/io/onde/witness/server/WitnessServerConfig.java` —
+  `telemetry:` YAML stanza; `effectiveTelemetry()`.
+- Modified: `witness-server/src/main/java/io/onde/witness/server/WitnessServerApplication.java` —
+  `--license-key=<value>` flag, `WITNESS_LICENSE_KEY` env var, fail-fast license verification,
+  telemetry-reporter wiring + log lines.
+- Modified: `EXECUTION_NOTES.md` — this section.
+
+### Test counts
+
+- Baseline (`mvn -P kafka verify`): 81 tests run, 1 skipped.
+- After 07.02: 86 tests run, 1 skipped. Net +5 tests:
+  - `LicenseVerifierTest` — valid JWT, expired JWT, missing key (3).
+  - `TelemetryReporterTest` — disabled-by-default no-call, enabled wire path (2).
+
+`mvn -P kafka verify` passes (spotless + checkstyle gates ok).
+
+### Pragmatic choices
+
+1. **`nimbus-jose-jwt` over `auth0/java-jwt`**: smaller transitive
+   surface and the `RSASSAVerifier` API takes a plain `RSAPublicKey`
+   — no JWK plumbing for the v0.1.0 single-issuer setup.
+2. **License verification runs before YAML config load.** Rationale:
+   the license is a gate on starting at all; we want the fail-fast path
+   to short-circuit before opening files / sockets / mounting volumes.
+3. **Telemetry reporter wired but no outbound call from `main`.** The
+   prompt asks for the wire path; the actual cadence (hourly heartbeat,
+   etc.) is post-MVP scheduling. v0.1.0 lands the constructor + the
+   `report()` surface so a follow-up scheduler in 09.05.x can drop in
+   without touching the verifier.
+4. **Telemetry payload is a hand-rolled JSON string.** Avoids pulling
+   Jackson into a path that already only carries a 5-field object;
+   keeps the surface scrutable for the audit-clause backstop.
+5. **Per-customer GHCR team name in the workflow is a placeholder
+   (`aryamind-private`).** The org name is encoded in the optional push
+   step but the actual provisioning is operator manual action #6.
+
+---
+
 # Execution notes — prompt 09.05 (Resilience hardening, Witness-narrowed)
 
 Date: 2026-05-09

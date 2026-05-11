@@ -25,6 +25,10 @@ import io.onde.witness.core.resilience.ResilienceConfig;
 import io.onde.witness.core.resilience.ResilientEventSource;
 import io.onde.witness.core.resilience.ResilientProofWriter;
 import io.onde.witness.core.resilience.WitnessMetrics;
+import io.onde.witness.server.license.LicenseKey;
+import io.onde.witness.server.license.LicenseVerificationException;
+import io.onde.witness.server.license.LicenseVerifier;
+import io.onde.witness.server.telemetry.TelemetryReporter;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -61,14 +65,41 @@ public final class WitnessServerApplication {
 
     private WitnessServerApplication() {}
 
+    /** Env var name for the commercial license key (07.02 Phase 4). */
+    public static final String LICENSE_ENV_VAR = "WITNESS_LICENSE_KEY";
+
+    /** CLI flag prefix for the commercial license key (07.02 Phase 4). */
+    public static final String LICENSE_FLAG = "--license-key=";
+
     public static void main(String[] args) {
-        if (args.length != 1) {
-            System.err.println("Usage: WitnessServerApplication <config-yaml-path>");
+        Path configPath = null;
+        String licenseKeyArg = null;
+        for (String arg : args) {
+            if (arg.startsWith(LICENSE_FLAG)) {
+                licenseKeyArg = arg.substring(LICENSE_FLAG.length());
+            } else if (configPath == null) {
+                configPath = Paths.get(arg);
+            } else {
+                System.err.println(
+                        "Usage: WitnessServerApplication [--license-key=<value>]"
+                                + " <config-yaml-path>");
+                System.exit(2);
+            }
+        }
+        if (configPath == null) {
+            System.err.println(
+                    "Usage: WitnessServerApplication [--license-key=<value>]"
+                            + " <config-yaml-path>");
             System.exit(2);
         }
-        Path configPath = Paths.get(args[0]);
+        String licenseKey =
+                licenseKeyArg != null ? licenseKeyArg : System.getenv(LICENSE_ENV_VAR);
         try {
+            verifyLicense(licenseKey, LicenseVerifier.fromBundledKey());
             run(configPath);
+        } catch (LicenseVerificationException e) {
+            System.err.println("FATAL: " + e.getMessage());
+            System.exit(2);
         } catch (ConfigException e) {
             System.err.println("FATAL: " + e.getMessage());
             System.exit(2);
@@ -78,10 +109,35 @@ public final class WitnessServerApplication {
         }
     }
 
+    /**
+     * Verify the supplied license key and emit an info-level startup log line carrying tier +
+     * expiry. Visible for tests; called from {@link #main(String[])} before any pipeline wiring so
+     * that an invalid license fails fast before opening sockets.
+     */
+    static LicenseKey verifyLicense(String licenseKey, LicenseVerifier verifier) {
+        LicenseKey decoded = verifier.verify(licenseKey);
+        LOG.info(
+                "License verified: customer={}, tier={}, expires_at={}",
+                decoded.customerId(),
+                decoded.tier(),
+                decoded.expiresAt());
+        return decoded;
+    }
+
     /** Visible for tests — the integration smoke drives the wiring path here. */
     static void run(Path configPath) throws IOException {
         WitnessServerConfig config = new WitnessConfigLoader().load(configPath);
         SpiResolver spi = new SpiResolver();
+
+        // 07.02 Phase 5 — instantiate the telemetry reporter so the wire-path
+        // is exercised at startup. No outbound call here; the reporter itself
+        // refuses to send when telemetry is disabled (default).
+        TelemetryReporter telemetry = new TelemetryReporter(config.effectiveTelemetry());
+        if (telemetry.isEnabled()) {
+            LOG.info("Telemetry enabled: endpoint={}", telemetry.endpoint());
+        } else {
+            LOG.info("Telemetry disabled (opt-in via telemetry.enabled: true).");
+        }
 
         EventSourceFactory inputFactory = spi.resolveInputFactory();
         if (!inputFactory.typeId().equals(config.inputType())) {

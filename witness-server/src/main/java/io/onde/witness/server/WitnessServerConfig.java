@@ -71,7 +71,8 @@ public record WitnessServerConfig(
         @JsonProperty("rotation") RotationConfig rotation,
         @JsonProperty("segment_rotation_utc_hour") Integer segmentRotationUtcHour,
         @JsonProperty("segment_max_bytes") Long segmentMaxBytes,
-        @JsonProperty("resilience") ResilienceSection resilience) {
+        @JsonProperty("resilience") ResilienceSection resilience,
+        @JsonProperty("telemetry") TelemetrySection telemetry) {
 
     /**
      * Defaults mirror {@code OndeNodeServerConfig.DEFAULT_SEGMENT_ROTATION_UTC_HOUR} and {@code
@@ -156,6 +157,14 @@ public record WitnessServerConfig(
             return ResilienceConfig.defaults();
         }
         return new ResilienceConfig(resilience.toKafkaPollPolicy(), resilience.toS3WritePolicy());
+    }
+
+    /**
+     * Effective telemetry configuration, defaulting to the disabled-by-default reporter when the
+     * YAML omits the {@code telemetry:} stanza (07.02 Phase 5).
+     */
+    public TelemetrySection effectiveTelemetry() {
+        return telemetry != null ? telemetry : TelemetrySection.disabled();
     }
 
     /**
@@ -348,6 +357,46 @@ public record WitnessServerConfig(
                         "rotation must have at least one bound (interval, max_event_count, or"
                                 + " max_size_mb)");
             }
+        }
+    }
+
+    /**
+     * Telemetry stanza (07.02 Phase 5). Default-disabled, opt-in via {@code enabled: true}. Carries
+     * only the wire-path knobs; payload-shaping (no event data ever) is enforced in {@link
+     * io.onde.witness.server.telemetry.TelemetryReporter}.
+     *
+     * <p>Example:
+     *
+     * <pre>
+     * telemetry:
+     *   enabled: true
+     *   endpoint: https://telemetry.aryamind.ma/v1/witness
+     * </pre>
+     */
+    public record TelemetrySection(
+            @JsonProperty("enabled") Boolean enabled,
+            @JsonProperty("endpoint") String endpoint) {
+
+        /** Aryamind-managed telemetry sink. Placeholder until the endpoint is provisioned. */
+        public static final String DEFAULT_ENDPOINT = "https://telemetry.aryamind.ma/v1/witness";
+
+        public TelemetrySection {
+            if (endpoint != null && endpoint.isBlank()) {
+                throw new ConfigException("telemetry.endpoint must not be blank when set");
+            }
+        }
+
+        /** Disabled-by-default reporter wired when YAML omits the stanza entirely. */
+        public static TelemetrySection disabled() {
+            return new TelemetrySection(false, DEFAULT_ENDPOINT);
+        }
+
+        public boolean effectiveEnabled() {
+            return Boolean.TRUE.equals(enabled);
+        }
+
+        public String effectiveEndpoint() {
+            return endpoint != null ? endpoint : DEFAULT_ENDPOINT;
         }
     }
 }

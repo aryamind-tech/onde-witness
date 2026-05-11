@@ -76,6 +76,13 @@
              client + mock ProofWriter / EventSource). -->
         <mockito.version>5.14.2</mockito.version>
 
+        <!-- nimbus-jose-jwt: license key verification (signed JWT, RS256).
+             Picked over auth0/java-jwt because the Nimbus library has a
+             smaller footprint and a friendlier RSA public-key loading API.
+             Used only by witness-server's LicenseVerifier — no spread to
+             witness-core or the SDK. -->
+        <nimbus-jose-jwt.version>9.41.2</nimbus-jose-jwt.version>
+
         <!-- Integration tests are tagged @Tag("integration") and skipped by
              default. Override via -Dtests.excludedGroups= (empty) on a
              host with Docker to run them. -->
@@ -155,6 +162,12 @@
                 <artifactId>mockito-junit-jupiter</artifactId>
                 <version>${mockito.version}</version>
                 <scope>test</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>com.nimbusds</groupId>
+                <artifactId>nimbus-jose-jwt</artifactId>
+                <version>${nimbus-jose-jwt.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
