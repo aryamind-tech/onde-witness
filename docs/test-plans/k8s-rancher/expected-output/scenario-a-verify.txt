@@ -1,0 +1,90 @@
+$ kubectl -n onde-test logs job/onde-verify
+===================================
+Onde Verify - K8s integration test
+===================================
+Scanning /var/lib/onde-witness/output for .owp files...
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-12Z-0001.owp
+  format version            : 1
+  witness instance          : k8s-test-witness
+  log                       : test-topic
+  segment opened at         : 2026-05-09T12:00:12.318Z
+  segment closed at         : 2026-05-09T12:00:13.094Z
+  events in segment         : 100
+  signing algorithm         : ECDSA-P256-SHA256
+  signature                 : OK (witness identity matches)
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (genesis - first segment)
+  external time anchor      : not present (single-segment witness mode, v0.1.0)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-13Z-0002.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0001.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-14Z-0003.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0002.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-15Z-0004.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0003.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-16Z-0005.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0004.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-17Z-0006.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0005.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-18Z-0007.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0006.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-19Z-0008.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0007.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-20Z-0009.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0008.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-21Z-0010.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0009.owp)
+  RESULT                    : PASS
+===================================
+Files verified : 10
+Files failed   : 0
+Total events   : 1000
+===================================
+
+$ echo $?
+0

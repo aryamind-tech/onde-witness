@@ -1,0 +1,14 @@
+# Copyright (c) 2026 The Onde Authors.
+# Licensed under the Business Source License 1.1.
+#
+# Dedicated namespace for the Onde Witness K8s integration test plan.
+# Every other manifest in this directory is namespace-scoped to onde-test
+# so a single `kubectl delete namespace onde-test` is a clean, complete
+# teardown.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: onde-test
+  labels:
+    app.kubernetes.io/part-of: onde
+    onde.io/purpose: integration-test

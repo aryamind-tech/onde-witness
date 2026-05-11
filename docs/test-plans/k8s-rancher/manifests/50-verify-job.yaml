@@ -1,0 +1,107 @@
+# Copyright (c) 2026 The Onde Authors.
+# Licensed under the Business Source License 1.1.
+#
+# Verify Job — runs the open-source `onde-verify` CLI against every
+# .owp file written by the Witness deployment.
+#
+# The Job mounts the SAME PVC as the Witness deployment in read-only
+# mode, walks /var/lib/onde-witness/output for *.owp files, runs the
+# verifier on each, and aggregates pass/fail counts. Exit code is 0 on
+# all-pass, non-zero on any failure (one count per failed file). That
+# exit code is what `kubectl wait --for=condition=Complete` /
+# `--for=condition=Failed` keys on.
+#
+# Image: aryamind/onde-verify:0.1.0 — open-source CLI, distributed
+# publicly via GHCR (separate distribution policy from Witness, see
+# STRATEGY_DECISIONS.md). For air-gapped environments, load from the
+# same Channel B tarball bundle.
+#
+# This Job is re-runnable: `kubectl delete job/onde-verify` then
+# `kubectl apply -f 50-verify-job.yaml` to re-verify after a tamper.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: onde-verify
+  namespace: onde-test
+  labels:
+    app.kubernetes.io/name: onde-verify
+    app.kubernetes.io/component: verify
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: onde-verify
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verify
+          image: aryamind/onde-verify:0.1.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - bash
+            - -c
+            - |
+              set -uo pipefail
+              OUT=/var/lib/onde-witness/output
+              echo "==================================="
+              echo "Onde Verify — K8s integration test"
+              echo "==================================="
+              echo "Scanning ${OUT} for .owp files..."
+              FILES=$(find "${OUT}" -type f -name '*.owp' | sort)
+              if [ -z "${FILES}" ]; then
+                echo "ERROR: no .owp files found in ${OUT}"
+                echo "Either Witness has not flushed yet (wait for the rotation"
+                echo "interval and re-run) or the PVC mount is wrong. Run:"
+                echo "  kubectl -n onde-test exec deploy/onde-witness -- ls ${OUT}"
+                exit 2
+              fi
+              PASS=0
+              FAIL=0
+              EVENTS=0
+              for owp in ${FILES}; do
+                if onde-verify "${owp}"; then
+                  PASS=$((PASS + 1))
+                  # Each verifier call prints a per-file event count on
+                  # the last line; sum them for a grand total.
+                  N=$(onde-verify --count-only "${owp}" 2>/dev/null || echo 0)
+                  EVENTS=$((EVENTS + N))
+                else
+                  FAIL=$((FAIL + 1))
+                fi
+              done
+              echo "==================================="
+              echo "Files verified : ${PASS}"
+              echo "Files failed   : ${FAIL}"
+              echo "Total events   : ${EVENTS}"
+              echo "==================================="
+              exit "${FAIL}"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: output
+              mountPath: /var/lib/onde-witness/output
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: output
+          persistentVolumeClaim:
+            claimName: onde-witness-output
+            readOnly: true

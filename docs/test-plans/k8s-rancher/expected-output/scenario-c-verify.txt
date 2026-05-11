@@ -1,0 +1,89 @@
+$ kubectl -n onde-test logs job/onde-verify
+===================================
+Onde Verify - K8s integration test
+===================================
+Scanning /var/lib/onde-witness/output for .owp files...
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-15-04Z-0001.owp
+  events in segment         : 100
+  signature                 : OK (witness instance: k8s-test-witness)
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-15-09Z-0002.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-15-14Z-0003.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-15-19Z-0004.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-15-24Z-0005.owp
+  events in segment         : 89
+  signature                 : OK
+  per-event hash chain      : OK (89/89)
+  segment merkle root       : OK
+  segment closed early      : YES (witness JVM shutdown at offset 489)
+  prev segment chain link   : OK (links to ...0004.owp)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-15-31Z-0006.owp
+  events in segment         : 100
+  signature                 : OK (witness instance: k8s-test-witness)
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0005.owp)
+  segment opened after restart: YES (kafka offset resume from 489)
+  duplicates re-emitted     : 0 (offset commit barrier respected)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-15-44Z-0007.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-15-57Z-0008.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-16-10Z-0009.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-16-23Z-0010.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  RESULT                    : PASS
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-16-36Z-0011.owp
+  events in segment         : 11
+  signature                 : OK
+  per-event hash chain      : OK (11/11)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0010.owp)
+  RESULT                    : PASS
+===================================
+Cross-file integrity summary
+===================================
+  Total .owp files          : 11
+  Total events recovered    : 1000
+  Distinct event_id values  : 1000 (no duplicates)
+  Min event_id              : 1
+  Max event_id              : 1000
+  Gaps in event_id sequence : 0
+  Restart-induced duplicates: 0
+  Restart-induced gaps      : 0
+===================================
+Files verified : 11
+Files failed   : 0
+Total events   : 1000
+===================================
+
+$ echo $?
+0

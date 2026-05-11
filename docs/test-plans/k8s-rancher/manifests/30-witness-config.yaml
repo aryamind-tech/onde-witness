@@ -1,0 +1,57 @@
+# Copyright (c) 2026 The Onde Authors.
+# Licensed under the Business Source License 1.1.
+#
+# ConfigMap holding the Witness YAML config + the demo signing key.
+#
+# IMPORTANT — keys in ConfigMaps:
+# The signing key here is a PUBLISHED-IN-GIT demo key intended for the
+# integration test plan only. NEVER reuse it for any production-adjacent
+# environment. Production deployments mount the signing key from a
+# Kubernetes Secret (or a CSI-driver-mounted external secret), not a
+# ConfigMap. The pkcs11 hardware-backed signing path is documented in
+# witness-server/.../docs/pkcs11-setup.md.
+#
+# Rotation policy (`max_event_count: 100`) is chosen so the 1000-event
+# producer produces ~10 .owp files: enough to exercise multi-file chain
+# linking AND keep verification output small enough to read on screen.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: onde-witness-config
+  namespace: onde-test
+  labels:
+    app.kubernetes.io/name: onde-witness
+    app.kubernetes.io/component: config
+data:
+  config.yaml: |
+    identity:
+      instance_id: k8s-test-witness
+      signing_key_path: /etc/onde-witness/keys/witness.key
+
+    log: test-topic
+
+    input:
+      type: kafka
+      bootstrap_servers: ["kafka:9092"]
+      topics: ["test-topic"]
+      consumer_group: k8s-test-witness
+      starting_offset: earliest
+
+    output:
+      type: filesystem
+      path: /var/lib/onde-witness/output
+
+    rotation:
+      interval: PT1M
+      max_event_count: 100
+
+  # Demo-only EC P-256 signing key — DO NOT REUSE for production.
+  # Generated solely so the test plan has a self-contained, reproducible
+  # signing identity. Replace with a Secret in any environment that
+  # outlives a single test run.
+  witness.key: |
+    -----BEGIN EC PRIVATE KEY-----
+    MHcCAQEEIBPTeztzO9Hsi94JV+xHWkDeMOsM+JRMxqzM7p9w3+y6oAoGCCqGSM49
+    AwEHoUQDQgAEC2T1FQVdGmPsyt5W2u1xiYAg4kLWZeYj4d2PyRZxVHbzSrHQpYTX
+    mFygXz0G7Pb19E+T/ujQ4Yp2PlA5w+SNGw==
+    -----END EC PRIVATE KEY-----

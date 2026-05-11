@@ -1,0 +1,89 @@
+# Copyright (c) 2026 The Onde Authors.
+# Licensed under the Business Source License 1.1.
+#
+# Synthetic test producer Job. Emits 1000 deterministic JSON events to
+# the `test-topic` Kafka topic, then exits. Uses the cp-kafka image so
+# we get kafka-console-producer with no extra install — same approach
+# as examples/sales-demo/synthetic-producer/.
+#
+# Deterministic content: event N has {event_id: N, amount: N*10,
+# payload: "deterministic-payload-N"}. Same input every run -> reproducible
+# .owp output -> reproducible verify Job behaviour. Verify Scenario B's
+# tamper attribution depends on this: the test plan picks a known-payload
+# byte to flip.
+#
+# A "slow" variant (one event every 50 ms) is provided as a separate Job
+# manifest path comment below. Scenario C uses it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: test-producer
+  namespace: onde-test
+  labels:
+    app.kubernetes.io/name: test-producer
+    app.kubernetes.io/component: integration-test-producer
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: test-producer
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: producer
+          image: confluentinc/cp-kafka:7.5.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: KAFKA_BROKER
+              value: "kafka:9092"
+            - name: TOPIC
+              value: "test-topic"
+            - name: EVENT_COUNT
+              value: "1000"
+            # PER_EVENT_DELAY_MS=0 -> burst mode (~1 second total).
+            # The "slow" variant overrides to 50 for Scenario C.
+            - name: PER_EVENT_DELAY_MS
+              value: "0"
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              echo "Waiting for Kafka at ${KAFKA_BROKER}..."
+              until kafka-topics --bootstrap-server "${KAFKA_BROKER}" --list >/dev/null 2>&1; do
+                sleep 2
+              done
+              echo "Producing ${EVENT_COUNT} deterministic events to topic ${TOPIC}..."
+              if [ "${PER_EVENT_DELAY_MS}" = "0" ]; then
+                # Burst mode: pipe everything to one console-producer
+                # invocation. ~1 second wall clock for 1000 events.
+                for i in $(seq 1 "${EVENT_COUNT}"); do
+                  printf '{"event_id":%d,"amount":%d,"payload":"deterministic-payload-%d"}\n' \
+                    "${i}" "$((i * 10))" "${i}"
+                done | kafka-console-producer \
+                  --bootstrap-server "${KAFKA_BROKER}" \
+                  --topic "${TOPIC}"
+              else
+                # Slow mode: one event per kafka-console-producer
+                # invocation, with a sleep between events. Used by
+                # Scenario C so we can restart Witness mid-stream.
+                for i in $(seq 1 "${EVENT_COUNT}"); do
+                  printf '{"event_id":%d,"amount":%d,"payload":"deterministic-payload-%d"}\n' \
+                    "${i}" "$((i * 10))" "${i}" \
+                    | kafka-console-producer \
+                      --bootstrap-server "${KAFKA_BROKER}" \
+                      --topic "${TOPIC}"
+                  # bash arithmetic: convert ms -> fractional seconds for sleep
+                  sleep "$(awk -v ms="${PER_EVENT_DELAY_MS}" 'BEGIN{print ms/1000}')"
+                done
+              fi
+              echo "Done. ${EVENT_COUNT} events produced to ${TOPIC}."
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

@@ -1,0 +1,28 @@
+# Copyright (c) 2026 The Onde Authors.
+# Licensed under the Business Source License 1.1.
+#
+# PersistentVolumeClaim for Witness .owp output. Both the Witness
+# Deployment (writer) and the Verify Job (reader) mount this PVC.
+#
+# Rancher Desktop ships a default StorageClass (`local-path` for the k3s
+# backend) that supports ReadWriteOnce. Verify with:
+#   kubectl get storageclass
+#
+# 5 GiB is comfortable for the 1000-event test (~10 .owp files, each
+# typically < 1 MiB). Bump to 20 GiB for longer-running soak tests.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: onde-witness-output
+  namespace: onde-test
+  labels:
+    app.kubernetes.io/name: onde-witness
+    app.kubernetes.io/component: output-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  # storageClassName intentionally omitted -> use the cluster default.
+  # On EKS/AKS/GKE, set explicitly (e.g. gp3, managed-csi, premium-rwo).

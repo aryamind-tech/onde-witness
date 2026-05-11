@@ -5,6 +5,104 @@ Latest prompt at the top.
 
 ---
 
+## Prompt 10.06 — K8s integration test plan (ARTIFACTS only)
+
+Date: 2026-05-09
+Tier plan reference: "10.06 — Kubernetes integration test plan".
+
+### Scope as executed
+
+Customer-facing K8s integration test plan, manifests, sample expected
+output, and a kind-based CI workflow. **No actual cluster runs were
+performed** — Rancher Desktop install / cluster apply / kind CI trigger
+are operator manual actions. Per the artifacts-only scope all
+deliverables are static text.
+
+### Deliverables
+
+| Deliverable | Path |
+|-------------|------|
+| Test plan README | `docs/test-plans/k8s-rancher/README.md` (480 lines) |
+| Manifests (9 files) | `docs/test-plans/k8s-rancher/manifests/*.yaml` |
+| Expected-output fixtures (4 files) | `docs/test-plans/k8s-rancher/expected-output/*.txt` |
+| CI workflow | `.github/workflows/k8s-integration.yml` |
+
+### Manifest-set deviation
+
+The prompt asked for 8 manifests; we shipped 9 (an extra
+`40-producer-slow-job.yaml`) because Scenario C's restart-resilience
+test needs a slow-rate producer that's distinct from Scenario A's
+burst producer — keeping them in separate Job manifests lets a
+customer apply them independently and re-run scenarios without
+re-templating. The README's manifest-set table calls this out.
+
+### Operator manual actions (must be performed before first CI run)
+
+1. **Generate a long-lived (12-month) "CI test pilot" license JWT**
+   against the Aryamind license-issuance private key, using the
+   off-image issuer tool from `docs/customer-onboarding/image-access.md`
+   Step 3.
+2. **Bind `WITNESS_LICENSE_JWT_CI` as a repository secret** in
+   GitHub Settings -> Secrets and Variables -> Actions.
+3. **Bind `LATEST_BUILD_RUN_ID`** to the most recent green
+   `build-witness.yml` run ID. The integration workflow downloads the
+   witness image tarball artifact via the GitHub Artifacts API; this
+   secret needs to be refreshed on every successful production build
+   (mechanise with a separate workflow when cadence justifies it;
+   manual for v0.1.0).
+4. **Trigger the workflow once manually** via `workflow_dispatch` to
+   confirm the kind cluster spins up and Scenarios A-D pass before
+   relying on the nightly schedule.
+
+### Pragmatic choices
+
+1. **Bitnami Kafka chart over Strimzi.** Strimzi's operator-CR pattern
+   is production-grade but adds 2-3 minutes of operator boot and
+   ~250 MiB extra RAM. For a laptop demo the Bitnami chart's single
+   StatefulSet pod is faster to Ready and easier for a customer ops
+   engineer to debug.
+2. **Single-broker KRaft mode** in `10-kafka-values.yaml`. KRaft
+   removes the ZooKeeper dependency (one fewer pod, ~250 MiB less
+   RAM). Production deployments use 3+ brokers across nodes.
+3. **`Recreate` strategy on the Witness Deployment.** The single
+   ReadWriteOnce PVC would deadlock under RollingUpdate (new pod can't
+   attach until the old releases). `Recreate` is correct for the
+   single-replica MVP.
+4. **Demo signing key in the ConfigMap.** Mounted at `0400` via
+   `defaultMode`. Documented in-file as DEMO ONLY — production mounts
+   from a Secret (or PKCS#11 / external KMS per `docs/pkcs11-setup.md`).
+5. **Verify Job re-runnable by `delete + apply`.** `ttlSecondsAfterFinished:
+   600` cleans up Completed/Failed Jobs after 10 minutes for repeated
+   experimentation without manual cleanup.
+6. **Synthetic-but-realistic expected output.** Timestamps, instance
+   IDs, and tamper-attribution byte offsets are chosen to match the
+   manifests in this directory. Customer runs will differ in
+   timestamps but match the structure (counts, pass/fail markers,
+   tamper-attribution block shape).
+7. **CI uses kind, not Rancher Desktop.** Rancher Desktop is desktop
+   software not designed for CI. The customer-facing plan still
+   targets Rancher Desktop because that's what customer ops teams use.
+8. **Workflow fetches witness image as a tarball artifact** (not a
+   GHCR pull). Avoids needing a long-lived registry PAT in CI; the
+   `GITHUB_TOKEN` already has access to the same-repo Artifacts API.
+
+### Skipped / out-of-scope
+
+- Actual Rancher Desktop install + cluster apply (operator manual).
+- Actual kind CI run (workflow YAML written but not triggered; secrets
+  not bound in this prompt).
+- Actual production license JWT issuance (operator manual; placeholder
+  in `31-witness-license-secret.yaml` is intentionally invalid so
+  Scenario D's negative test passes without operator intervention).
+
+### Validation
+
+`python3 -c "yaml.safe_load_all"` parses cleanly on all 9 manifests
+and the workflow. No actual `kubectl apply --dry-run=server` validation
+because that requires a live cluster — operator manual.
+
+---
+
 ## Prompt 07.02 — Witness private direct delivery (CODE/DOCS only)
 
 Date: 2026-05-09

@@ -1,0 +1,70 @@
+# Copyright (c) 2026 The Onde Authors.
+# Licensed under the Business Source License 1.1.
+#
+# Slow-rate variant of the producer Job for Scenario C (Witness restart
+# resilience). Emits one event every 50 ms — so 500 events in ~25 seconds,
+# leaving room to `kubectl rollout restart deploy/onde-witness` and have
+# the producer continue to emit the remaining 500 after the new Witness
+# pod is back online.
+#
+# Same image, same payload format as 40-producer-job.yaml — the only
+# diff is PER_EVENT_DELAY_MS=50 and the Job name (so both can coexist
+# in the namespace if a customer wants to compare bursts vs. slow runs).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: test-producer-slow
+  namespace: onde-test
+  labels:
+    app.kubernetes.io/name: test-producer
+    app.kubernetes.io/component: integration-test-producer
+    onde.io/variant: slow
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: test-producer
+        onde.io/variant: slow
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: producer
+          image: confluentinc/cp-kafka:7.5.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: KAFKA_BROKER
+              value: "kafka:9092"
+            - name: TOPIC
+              value: "test-topic"
+            - name: EVENT_COUNT
+              value: "1000"
+            - name: PER_EVENT_DELAY_MS
+              value: "50"
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              echo "Waiting for Kafka at ${KAFKA_BROKER}..."
+              until kafka-topics --bootstrap-server "${KAFKA_BROKER}" --list >/dev/null 2>&1; do
+                sleep 2
+              done
+              echo "Producing ${EVENT_COUNT} events at ${PER_EVENT_DELAY_MS} ms / event..."
+              for i in $(seq 1 "${EVENT_COUNT}"); do
+                printf '{"event_id":%d,"amount":%d,"payload":"deterministic-payload-%d"}\n' \
+                  "${i}" "$((i * 10))" "${i}" \
+                  | kafka-console-producer \
+                    --bootstrap-server "${KAFKA_BROKER}" \
+                    --topic "${TOPIC}"
+                sleep "$(awk -v ms="${PER_EVENT_DELAY_MS}" 'BEGIN{print ms/1000}')"
+              done
+              echo "Done. ${EVENT_COUNT} events produced to ${TOPIC}."
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

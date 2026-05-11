@@ -1,0 +1,65 @@
+$ kubectl -n onde-test logs job/onde-verify
+===================================
+Onde Verify - K8s integration test
+===================================
+Scanning /var/lib/onde-witness/output for .owp files...
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-12Z-0001.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : FAIL
+    --------------------------------------------------------------
+    Tampering detected.
+    File   : k8s-test-witness-test-topic-2026-05-09T12-00-12Z-0001.owp
+    Event  : event_id=23 (offset 200 from segment start)
+    Check  : per-event SHA-256 hash mismatch
+    Expected: 7c3a4f2e9b1d8a55ee0d... (from chain link in event 24)
+    Actual  : 7c3a4f2e9b1d8a55ee42... (recomputed from on-disk bytes)
+    Cause  : the on-disk payload bytes for event_id=23 do not match
+             the hash that the next event (event_id=24) chains back to.
+             Either the segment file was modified after Witness sealed it,
+             or the storage medium silently corrupted this byte range.
+    Attribution:
+      .owp file is signed by witness instance "k8s-test-witness".
+      The signature still verifies the segment header + Merkle root,
+      but the Merkle root no longer matches the recomputed leaves -
+      i.e. the tampering is on the data side, not the signature side.
+      In a regulatory dispute this is unambiguous evidence that the
+      segment was modified post-sealing.
+    --------------------------------------------------------------
+  segment merkle root       : FAIL (recomputed root != signed root)
+  RESULT                    : FAIL
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-13Z-0002.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : FAIL
+    --------------------------------------------------------------
+    Cross-segment chain link broken.
+    File   : k8s-test-witness-test-topic-2026-05-09T12-00-13Z-0002.owp
+    Check  : prev_segment_root claim
+    Expected: a8b1c4d2... (Merkle root recomputed from ...0001.owp)
+    Actual  : 9e2f7d31... (the prev_segment_root field in this segment header)
+    Cause  : the chain link forward from ...0001.owp is computed over
+             the (now-mismatched) Merkle root of ...0001.owp, so the
+             link verification fails too. This is the propagation
+             property of the per-segment chain - a single tamper
+             cascades to all downstream segments.
+    --------------------------------------------------------------
+  RESULT                    : FAIL
+Verifying /var/lib/onde-witness/output/k8s-test-witness-test-topic-2026-05-09T12-00-14Z-0003.owp
+  events in segment         : 100
+  signature                 : OK
+  per-event hash chain      : OK (100/100)
+  segment merkle root       : OK
+  prev segment chain link   : OK (links to ...0002.owp)
+  RESULT                    : PASS
+[... segments 4-10 PASS, omitted for brevity ...]
+===================================
+Files verified : 8
+Files failed   : 2
+Total events   : 800
+===================================
+
+$ echo $?
+2

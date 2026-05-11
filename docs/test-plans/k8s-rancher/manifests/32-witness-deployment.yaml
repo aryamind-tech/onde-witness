@@ -1,0 +1,160 @@
+# Copyright (c) 2026 The Onde Authors.
+# Licensed under the Business Source License 1.1.
+#
+# Onde Witness Deployment + ClusterIP Service.
+#
+# Single replica — the MVP Witness is a single-writer per log; horizontal
+# scaling is sharded by topic, not by pod. The Service exposes the
+# observability ports (8080 metrics, 9090 health) for use by `kubectl
+# port-forward` if the operator wants to scrape them locally.
+#
+# The image reference `aryamind/onde-witness:0.1.0-kafka` matches the
+# planned name from prompt 09 / 07.02 (private direct delivery). For
+# Channel A (private registry) the customer re-tags after pull; for
+# Channel B (signed tar) `docker load` produces this exact tag — the
+# tarball metadata sets it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: onde-witness
+  namespace: onde-test
+  labels:
+    app.kubernetes.io/name: onde-witness
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  strategy:
+    # Recreate (not RollingUpdate) so the single ReadWriteOnce PVC is
+    # released by the old pod before the new pod attaches. RollingUpdate
+    # would deadlock on the volume.
+    type: Recreate
+  selector:
+    matchLabels:
+      app: onde-witness
+  template:
+    metadata:
+      labels:
+        app: onde-witness
+        app.kubernetes.io/name: onde-witness
+        app.kubernetes.io/component: server
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      # Run as a non-root UID. The Bitnami / Eclipse Temurin base image
+      # supports an arbitrary UID since /opt/onde-witness is world-readable
+      # and the only writable mount (the PVC) is owned via fsGroup below.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: onde-witness
+          image: aryamind/onde-witness:0.1.0-kafka
+          imagePullPolicy: IfNotPresent
+          args:
+            - "/etc/onde-witness/config/config.yaml"
+          env:
+            - name: WITNESS_LICENSE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: witness-license
+                  key: license
+            # JVM heap sized for laptop demo. Production tuning is in
+            # docs/deployment.md (post-08.02).
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xms256m -Xmx512m"
+          ports:
+            - name: metrics
+              containerPort: 8080
+              protocol: TCP
+            - name: health
+              containerPort: 9090
+              protocol: TCP
+          # Probes target /healthz on 9090 (witness-server health
+          # endpoint). Liveness is intentionally generous — Kafka rebalance
+          # can briefly stall the consumer loop and we don't want that to
+          # restart the pod.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 30
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 1
+              memory: 1Gi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/onde-witness/config
+              readOnly: true
+            - name: signing-key
+              mountPath: /etc/onde-witness/keys
+              readOnly: true
+            - name: output
+              mountPath: /var/lib/onde-witness/output
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: config
+          configMap:
+            name: onde-witness-config
+            items:
+              - key: config.yaml
+                path: config.yaml
+        - name: signing-key
+          configMap:
+            name: onde-witness-config
+            defaultMode: 0400
+            items:
+              - key: witness.key
+                path: witness.key
+        - name: output
+          persistentVolumeClaim:
+            claimName: onde-witness-output
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: onde-witness
+  namespace: onde-test
+  labels:
+    app.kubernetes.io/name: onde-witness
+    app.kubernetes.io/component: server
+spec:
+  type: ClusterIP
+  selector:
+    app: onde-witness
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+      protocol: TCP
+    - name: health
+      port: 9090
+      targetPort: health
+      protocol: TCP

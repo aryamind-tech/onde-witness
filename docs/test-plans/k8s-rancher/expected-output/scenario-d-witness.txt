@@ -1,0 +1,63 @@
+### Sub-step 1 - apply the placeholder (invalid) license
+
+$ kubectl -n onde-test apply -f manifests/31-witness-license-secret.yaml
+secret/witness-license configured
+
+$ kubectl -n onde-test rollout restart deploy/onde-witness
+deployment.apps/onde-witness restarted
+
+$ kubectl -n onde-test logs deploy/onde-witness
+FATAL: License key is malformed (not a valid signed JWT). Contact support@onde.io for a replacement.
+
+$ kubectl -n onde-test get pods -l app=onde-witness
+NAME                            READY   STATUS             RESTARTS      AGE
+onde-witness-7c6f9f8c5-xq8nm    0/1     CrashLoopBackOff   4 (32s ago)   2m
+
+$ kubectl -n onde-test describe pod -l app=onde-witness | grep -A2 'Last State'
+    Last State:     Terminated
+      Reason:       Error
+      Exit Code:    2
+
+### Sub-step 2 - apply an EXPIRED license (also a negative test)
+
+$ kubectl -n onde-test create secret generic witness-license \
+    --from-literal=license="$(cat ./expired-pilot-license.jwt)" \
+    --dry-run=client -o yaml | kubectl apply -f -
+secret/witness-license configured
+
+$ kubectl -n onde-test rollout restart deploy/onde-witness
+deployment.apps/onde-witness restarted
+
+$ kubectl -n onde-test logs deploy/onde-witness
+FATAL: License key expired at 2025-12-31T23:59:59Z. Contact support@onde.io to renew.
+
+### Sub-step 3 - apply a VALID license
+
+$ kubectl -n onde-test create secret generic witness-license \
+    --from-literal=license="$(cat ./valid-pilot-license.jwt)" \
+    --dry-run=client -o yaml | kubectl apply -f -
+secret/witness-license configured
+
+$ kubectl -n onde-test rollout restart deploy/onde-witness
+deployment.apps/onde-witness restarted
+
+$ kubectl -n onde-test wait --for=condition=Available deploy/onde-witness --timeout=60s
+deployment.apps/onde-witness condition met
+
+$ kubectl -n onde-test logs deploy/onde-witness
+INFO  i.o.w.s.l.LicenseVerifier - License verified: customer=pilot-acme, tier=starter, expires_at=2026-12-31T23:59:59Z
+INFO  i.o.w.s.WitnessServerApplication - Loading config from /etc/onde-witness/config/config.yaml
+INFO  i.o.w.s.WitnessServerApplication - input adapter = kafka (bootstrap=[kafka:9092], topics=[test-topic], group=k8s-test-witness)
+INFO  i.o.w.s.WitnessServerApplication - output sink   = filesystem (path=/var/lib/onde-witness/output)
+INFO  i.o.w.s.WitnessServerApplication - rotation      = interval=PT1M, max_event_count=100
+INFO  i.o.w.s.WitnessServerApplication - witness identity loaded from /etc/onde-witness/keys/witness.key (instance=k8s-test-witness)
+INFO  i.o.w.s.WitnessServerApplication - Witness ready, awaiting events.
+
+$ kubectl -n onde-test get pods -l app=onde-witness
+NAME                            READY   STATUS    RESTARTS   AGE
+onde-witness-9d4b7c8f6-rk2pl    1/1     Running   0          18s
+
+### Pass/fail summary
+- Sub-step 1: invalid placeholder JWT -> CrashLoopBackOff with `License key is malformed` -> PASS
+- Sub-step 2: expired JWT             -> CrashLoopBackOff with `License key expired at <instant>` -> PASS
+- Sub-step 3: valid pilot JWT         -> Witness Ready, `License verified` line present -> PASS
