@@ -10,7 +10,12 @@
 #   - Docker image tagged `onde-witness:0.1.0-kafka` (no public registry
 #     prefix — see STRATEGY_DECISIONS.md "private direct delivery")
 #   - CycloneDX SBOM (artifact `sbom-witness-${tag}`)
-#   - cosign signature for the image digest (artifact `cosign-sig-${tag}`)
+#   - Keyless cosign signature + certificate for the image tarball
+#     (artifact `cosign-sig-${tag}`, anchored in Sigstore Rekor). The
+#     signing identity is THIS workflow file at THIS git ref; the issuer
+#     is GitHub Actions OIDC (`token.actions.githubusercontent.com`).
+#     Customer verification recipe in cosign-status.txt within the
+#     artifact + in delivery-package/SIGNING_KEY.txt.
 #   - Image tarball (`actions/upload-artifact`) — operators pull from there,
 #     no public registry push by default
 #
@@ -160,35 +165,55 @@ jobs:
           output-file: sbom-witness-${{ steps.flavor.outputs.flavor }}.cdx.json
           upload-artifact: false
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v3
-
-      - name: Sign image with cosign
-        env:
-          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
-          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
-        run: |
-          # Sign the locally-built image and emit the detached signature
-          # alongside the tarball. The COSIGN_PRIVATE_KEY secret is the
-          # Aryamind release-signing key (operator manual action: bind in
-          # repository Settings → Secrets, see EXECUTION_NOTES.md).
-          if [ -z "${COSIGN_PRIVATE_KEY:-}" ]; then
-            echo "::warning::COSIGN_PRIVATE_KEY secret unset — skipping signature"
-            echo "skip" > cosign-status.txt
-          else
-            cosign sign --yes --key env://COSIGN_PRIVATE_KEY \
-              --output-signature cosign-sig-${{ steps.flavor.outputs.flavor }}.sig \
-              --output-certificate cosign-cert-${{ steps.flavor.outputs.flavor }}.pem \
-              ${{ steps.imgtag.outputs.image }}
-            echo "signed" > cosign-status.txt
-          fi
-
       - name: Save image as tar (Channel B archive seed)
         run: |
           docker save ${{ steps.imgtag.outputs.image }} \
             -o ${{ steps.imgtag.outputs.tarball }}
           sha256sum ${{ steps.imgtag.outputs.tarball }} \
             > ${{ steps.imgtag.outputs.tarball }}.sha256
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign tarball with cosign (keyless, Sigstore/Rekor)
+        env:
+          # Keyless signing: cosign auto-discovers the GitHub Actions OIDC
+          # token and uses it to obtain a short-lived signing certificate
+          # from Sigstore's Fulcio. The signature + certificate get
+          # anchored in Rekor (the public Sigstore transparency log) AND
+          # emitted locally for inclusion in the delivery package. No
+          # COSIGN_PRIVATE_KEY / COSIGN_PASSWORD secrets needed.
+          #
+          # Identity surfaced in the certificate:
+          #   https://github.com/aryamind-tech/onde-witness/.github/workflows/build-witness.yml@<ref>
+          # Issuer:
+          #   https://token.actions.githubusercontent.com
+          # The customer-side verification recipe is in
+          # docs/delivery-package/SIGNING_KEY.txt (image-signature section).
+          COSIGN_EXPERIMENTAL: '1'
+        run: |
+          cosign sign-blob --yes \
+            --output-signature cosign-sig-${{ steps.flavor.outputs.flavor }}.sig \
+            --output-certificate cosign-cert-${{ steps.flavor.outputs.flavor }}.pem \
+            ${{ steps.imgtag.outputs.tarball }}
+          echo "signed" > cosign-status.txt
+          # Surface the certificate identity for ops verification:
+          echo "## Cosign keyless identity" > cosign-status.txt
+          echo "" >> cosign-status.txt
+          echo "Workflow:  ${{ github.server_url }}/${{ github.repository }}/.github/workflows/build-witness.yml" >> cosign-status.txt
+          echo "Ref:       ${{ github.ref }}" >> cosign-status.txt
+          echo "SHA:       ${{ github.sha }}" >> cosign-status.txt
+          echo "Run id:    ${{ github.run_id }}" >> cosign-status.txt
+          echo "Issuer:    https://token.actions.githubusercontent.com" >> cosign-status.txt
+          echo "Tarball:   ${{ steps.imgtag.outputs.tarball }}" >> cosign-status.txt
+          echo "" >> cosign-status.txt
+          echo "Customer verification:" >> cosign-status.txt
+          echo "  cosign verify-blob \\" >> cosign-status.txt
+          echo "    --certificate-identity=${{ github.server_url }}/${{ github.repository }}/.github/workflows/build-witness.yml@${{ github.ref }} \\" >> cosign-status.txt
+          echo "    --certificate-oidc-issuer=https://token.actions.githubusercontent.com \\" >> cosign-status.txt
+          echo "    --signature cosign-sig-${{ steps.flavor.outputs.flavor }}.sig \\" >> cosign-status.txt
+          echo "    --certificate cosign-cert-${{ steps.flavor.outputs.flavor }}.pem \\" >> cosign-status.txt
+          echo "    ${{ steps.imgtag.outputs.tarball }}" >> cosign-status.txt
 
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@v4
