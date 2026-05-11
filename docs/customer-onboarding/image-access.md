@@ -68,25 +68,23 @@ Aryamind owner: Delivery engineering.
 
 For customers comfortable with registry-based deployments.
 
-1. Delivery engineering opens an invite to the per-customer team in the
-   Aryamind private GitHub org (`aryamind-private`). Read-only scope on
-   `onde-witness` package, restricted to the licensed version line
-   (e.g. `0.1.x`).
-2. Customer accepts the invite and authenticates to GHCR with their
-   GitHub account or a personal access token they generate.
+1. Delivery engineering adds the customer's GitHub user as a
+   Collaborator on the `onde-witness` package in the `aryamind-tech`
+   org (packages-default-private is enabled). Scope: read:packages,
+   restricted to the licensed version line (e.g. `0.1.x`).
+2. Customer accepts the collaborator invite and authenticates to GHCR
+   with a personal access token they generate (`read:packages` scope).
 3. Customer pulls:
 
    ```bash
-   docker pull ghcr.io/aryamind-private/onde-witness:0.1.0-kafka
+   docker pull ghcr.io/aryamind-tech/onde-witness:0.1.0-kafka
    ```
 
-4. Customer verifies the image signature with the Aryamind cosign
-   public key (published at https://onde.io/keys/cosign.pub):
-
-   ```bash
-   cosign verify --key ./aryamind-cosign.pub \
-       ghcr.io/aryamind-private/onde-witness:0.1.0-kafka
-   ```
+4. Customer verifies the image signature via cosign keyless mode
+   (no key file needed — Sigstore/Fulcio certificate identity proves
+   the image was built by the Aryamind `build-witness.yml` workflow
+   at a specific git ref). The exact `cosign verify-blob` recipe ships
+   in `cosign-status.txt` inside the build workflow's run artifacts.
 
 #### Channel B — Signed tar archive (air-gapped path)
 
