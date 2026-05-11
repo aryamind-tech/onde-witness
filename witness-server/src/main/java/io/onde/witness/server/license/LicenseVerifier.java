@@ -44,8 +44,8 @@ import java.util.Objects;
  *
  * <p>The verification public key is bundled in {@code witness-server} resources at {@value
  * #DEFAULT_PUBLIC_KEY_RESOURCE}. As of Stage B §7 the bundled file is the production Aryamind
- * license-issuance public key (RSA-4096); see {@code src/main/resources/license/README.txt}
- * for the SHA-256 fingerprint and the rotation procedure.
+ * license-issuance public key (RSA-4096); see {@code src/main/resources/license/README.txt} for the
+ * SHA-256 fingerprint and the rotation procedure.
  */
 public final class LicenseVerifier {
 
@@ -53,8 +53,7 @@ public final class LicenseVerifier {
     public static final String SUPPORT_CONTACT = "support@onde.io";
 
     /** Resource path on the witness-server classpath of the bundled license-verification PEM. */
-    public static final String DEFAULT_PUBLIC_KEY_RESOURCE =
-            "/license/license-public-key.pem";
+    public static final String DEFAULT_PUBLIC_KEY_RESOURCE = "/license/license-public-key.pem";
 
     private static final String PEM_BEGIN = "-----BEGIN PUBLIC KEY-----";
     private static final String PEM_END = "-----END PUBLIC KEY-----";
@@ -137,8 +136,7 @@ public final class LicenseVerifier {
             claims = jwt.getJWTClaimsSet();
         } catch (Exception e) {
             throw new LicenseVerificationException(
-                    "License key claims could not be parsed. Contact " + SUPPORT_CONTACT + ".",
-                    e);
+                    "License key claims could not be parsed. Contact " + SUPPORT_CONTACT + ".", e);
         }
 
         Date exp = claims.getExpirationTime();
@@ -152,7 +150,9 @@ public final class LicenseVerifier {
         Instant now = clock.instant();
         if (now.isAfter(expiresAt)) {
             throw new LicenseVerificationException(
-                    "License key expired at " + expiresAt + ". Contact "
+                    "License key expired at "
+                            + expiresAt
+                            + ". Contact "
                             + SUPPORT_CONTACT
                             + " to renew.");
         }
@@ -181,7 +181,9 @@ public final class LicenseVerifier {
             throw e;
         } catch (Exception e) {
             throw new LicenseVerificationException(
-                    "License key claim '" + name + "' is not a string. Contact "
+                    "License key claim '"
+                            + name
+                            + "' is not a string. Contact "
                             + SUPPORT_CONTACT
                             + ".",
                     e);
@@ -213,10 +215,7 @@ public final class LicenseVerifier {
     }
 
     private static RSAPublicKey parsePublicKey(String pem) {
-        String body =
-                pem.replace(PEM_BEGIN, "")
-                        .replace(PEM_END, "")
-                        .replaceAll("\\s+", "");
+        String body = pem.replace(PEM_BEGIN, "").replace(PEM_END, "").replaceAll("\\s+", "");
         if (body.isEmpty()) {
             throw new LicenseVerificationException(
                     "Bundled license-verification public key is empty. The image was built"

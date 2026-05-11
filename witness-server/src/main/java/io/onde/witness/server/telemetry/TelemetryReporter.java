@@ -29,8 +29,8 @@ import org.slf4j.LoggerFactory;
  * <p>The reporter exposes two surfaces:
  *
  * <ul>
- *   <li>{@link #isEnabled()} — fast guard so callers can skip snapshot construction entirely on
- *       the disabled path.
+ *   <li>{@link #isEnabled()} — fast guard so callers can skip snapshot construction entirely on the
+ *       disabled path.
  *   <li>{@link #report(TelemetrySnapshot)} — POSTs the JSON payload to the configured endpoint.
  *       Failures are logged at WARN and swallowed; telemetry never blocks witness operation.
  * </ul>
@@ -98,7 +98,8 @@ public final class TelemetryReporter {
             if (status >= 200 && status < 300) {
                 return true;
             }
-            LOG.warn("Telemetry endpoint returned status {} (no retry; opt-in best-effort)", status);
+            LOG.warn(
+                    "Telemetry endpoint returned status {} (no retry; opt-in best-effort)", status);
             return false;
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {

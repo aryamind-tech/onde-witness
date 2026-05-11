@@ -26,8 +26,8 @@ import java.util.Objects;
  *   <li>{@code customerId} — opaque account identifier issued by Aryamind sales.
  *   <li>{@code tier} — license tier (e.g. {@code starter}, {@code growth}, {@code enterprise}).
  *       Mirrors the per-customer commercial agreement.
- *   <li>{@code expiresAt} — instant after which the witness must refuse to start. Renewal
- *       procedure is in {@code docs/customer-onboarding/image-access.md}.
+ *   <li>{@code expiresAt} — instant after which the witness must refuse to start. Renewal procedure
+ *       is in {@code docs/customer-onboarding/image-access.md}.
  *   <li>{@code maxTopics} — licensed Kafka topic count cap (0 = unbounded). Used by the
  *       audit-clause backstop, not enforced at runtime in v0.1.0.
  *   <li>{@code maxEventsPerMonth} — licensed monthly event volume cap (0 = unbounded). Same
@@ -35,11 +35,7 @@ import java.util.Objects;
  * </ul>
  */
 public record LicenseKey(
-        String customerId,
-        String tier,
-        Instant expiresAt,
-        long maxTopics,
-        long maxEventsPerMonth) {
+        String customerId, String tier, Instant expiresAt, long maxTopics, long maxEventsPerMonth) {
 
     public LicenseKey {
         Objects.requireNonNull(customerId, "customerId");

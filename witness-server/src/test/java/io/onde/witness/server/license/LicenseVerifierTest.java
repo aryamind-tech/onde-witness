@@ -33,10 +33,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * Unit tests for {@link LicenseVerifier} (07.02 Phase 4). The JWT roundtrip tests generate a
- * fresh RSA keypair per test class so unit-test correctness is not coupled to the bundled
- * license-public-key.pem (which rotates on operator key rotation). The bundled production PEM
- * is exercised separately by {@link #bundledPublicKeyParsesCleanly()} as a shape smoke test.
+ * Unit tests for {@link LicenseVerifier} (07.02 Phase 4). The JWT roundtrip tests generate a fresh
+ * RSA keypair per test class so unit-test correctness is not coupled to the bundled
+ * license-public-key.pem (which rotates on operator key rotation). The bundled production PEM is
+ * exercised separately by {@link #bundledPublicKeyParsesCleanly()} as a shape smoke test.
  */
 class LicenseVerifierTest {
 
@@ -65,7 +65,8 @@ class LicenseVerifierTest {
                                 .claim("events_per_month", 10_000_000L)
                                 .expirationTime(Date.from(exp))
                                 .build());
-        LicenseVerifier verifier = new LicenseVerifier(publicKeyPem, Clock.fixed(now, ZoneOffset.UTC));
+        LicenseVerifier verifier =
+                new LicenseVerifier(publicKeyPem, Clock.fixed(now, ZoneOffset.UTC));
 
         LicenseKey decoded = verifier.verify(jwt);
 
@@ -88,7 +89,8 @@ class LicenseVerifierTest {
                                 .claim("tier", "growth")
                                 .expirationTime(Date.from(exp))
                                 .build());
-        LicenseVerifier verifier = new LicenseVerifier(publicKeyPem, Clock.fixed(now, ZoneOffset.UTC));
+        LicenseVerifier verifier =
+                new LicenseVerifier(publicKeyPem, Clock.fixed(now, ZoneOffset.UTC));
 
         assertThatThrownBy(() -> verifier.verify(jwt))
                 .isInstanceOf(LicenseVerificationException.class)
@@ -125,8 +127,7 @@ class LicenseVerifierTest {
 
     private static String signJwt(JWTClaimsSet claims) throws Exception {
         JWSSigner signer = new RSASSASigner((RSAPrivateKey) keyPair.getPrivate());
-        SignedJWT jwt =
-                new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).build(), claims);
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).build(), claims);
         jwt.sign(signer);
         return jwt.serialize();
     }

@@ -92,8 +92,7 @@ public final class WitnessServerApplication {
                             + " <config-yaml-path>");
             System.exit(2);
         }
-        String licenseKey =
-                licenseKeyArg != null ? licenseKeyArg : System.getenv(LICENSE_ENV_VAR);
+        String licenseKey = licenseKeyArg != null ? licenseKeyArg : System.getenv(LICENSE_ENV_VAR);
         try {
             verifyLicense(licenseKey, LicenseVerifier.fromBundledKey());
             run(configPath);

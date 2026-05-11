@@ -29,8 +29,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Unit tests for {@link TelemetryReporter} (07.02 Phase 5). Verifies the wire path is exercised
- * when telemetry is enabled but no real outbound call escapes the test JVM (the JDK
- * {@link HttpClient} is mocked).
+ * when telemetry is enabled but no real outbound call escapes the test JVM (the JDK {@link
+ * HttpClient} is mocked).
  */
 class TelemetryReporterTest {
 

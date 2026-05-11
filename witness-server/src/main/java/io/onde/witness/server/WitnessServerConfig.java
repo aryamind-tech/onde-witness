@@ -374,8 +374,7 @@ public record WitnessServerConfig(
      * </pre>
      */
     public record TelemetrySection(
-            @JsonProperty("enabled") Boolean enabled,
-            @JsonProperty("endpoint") String endpoint) {
+            @JsonProperty("enabled") Boolean enabled, @JsonProperty("endpoint") String endpoint) {
 
         /** Aryamind-managed telemetry sink. Placeholder until the endpoint is provisioned. */
         public static final String DEFAULT_ENDPOINT = "https://telemetry.aryamind.ma/v1/witness";
