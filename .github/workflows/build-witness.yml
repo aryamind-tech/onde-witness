@@ -104,13 +104,31 @@ jobs:
           # No server-id: repo-committed settings.xml provides per-id
           # <server> entries (github-onde-protocol/verify/sdk-java).
 
-      - name: Install onde-adapters locally
+      # adapters-kafka-bridge has a compile dep on io.onde:witness-core
+      # which isn't published yet. Pre-install witness-core into the
+      # local Maven cache so the subsequent adapters install resolves
+      # it. (LAUNCH.01 follow-up will publish witness-core to GitHub
+      # Packages and drop this step.)
+      - name: Install witness-core into local Maven cache
+        working-directory: onde-witness
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
           GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
+        run: mvn -B -ntp -s settings.xml -DskipTests -pl witness-core -am install
+
+      - name: Install onde-adapters locally
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          # onde-adapters has its own <repositories> + sibling settings.xml
+          # at its repo root (LAUNCH.01 follow-up: adapters resolution fix).
+          # Without `-s settings.xml` mvn picks up the default empty
+          # settings and 401s on cross-repo package fetches. witness-core
+          # comes from the local Maven cache populated above.
+          GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
+          GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
         run: |
-          (cd onde-adapters && mvn -B -ntp -DskipTests install)
+          (cd onde-adapters && mvn -B -ntp -s settings.xml -DskipTests install)
 
       - name: Build Witness JAR (skip tests; CI workflow gates tests)
         working-directory: onde-witness

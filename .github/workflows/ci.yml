@@ -52,17 +52,33 @@ jobs:
           # per pom <repositories> id. Auth via GITHUB_TOKEN_READ env var
           # bound to ONDE_PACKAGES_PAT (org-wide read scope).
 
+      # adapters-kafka-bridge declares a compile dep on io.onde:witness-
+      # core which is NOT published to GitHub Packages yet (snapshot-
+      # publish for witness is a LAUNCH.01 follow-up). Install witness-
+      # core into the local Maven cache first so the subsequent adapters
+      # install can resolve it.
+      - name: Install witness-core into local Maven cache
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
+          GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
+        run: mvn -B -ntp -s settings.xml -DskipTests -pl witness-core -am install
+
       - name: Install onde-adapters locally
         env:
           GITHUB_ACTOR: ${{ github.actor }}
-          # onde-adapters itself has no GitHub Packages <repositories> in
-          # its pom (it builds in isolation from sibling clones), so it
-          # only consults transitive resolvers, but we still pass the PAT
-          # in case its pom adds one later.
+          # onde-adapters now has its own <repositories> (github-onde-
+          # protocol / github-onde-sdk-java / github-onde-witness) so its
+          # mvn install resolves ma.aryamind.onde:onde-sdk-java-core etc.
+          # from GitHub Packages. It ships a sibling settings.xml at its
+          # repo root that maps each id to ${env.GITHUB_TOKEN_READ}, so
+          # we invoke `mvn -s settings.xml install` from inside the
+          # cloned adapters dir. io.onde:witness-core resolves from the
+          # local Maven cache populated by the preceding step.
           GITHUB_TOKEN_READ: ${{ secrets.ONDE_PACKAGES_PAT }}
           GITHUB_TOKEN: ${{ secrets.ONDE_PACKAGES_PAT }}
         run: |
-          (cd onde-adapters && mvn -B -ntp -DskipTests install)
+          (cd onde-adapters && mvn -B -ntp -s settings.xml -DskipTests install)
 
       - name: Build & test onde-witness with profile
         env:
